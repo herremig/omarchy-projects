@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -142,4 +142,33 @@ test("remote command quotes hostile names", () => {
   assert.equal(M.remoteCommand("~/Projects", "work/api"), `cd "$HOME"/'Projects'/'work/api' && exec "\${SHELL:-sh}" -l`);
   assert.equal(M.remoteCommand("/srv/my code", "g/it's $(rm -rf ~)"), `cd '/srv/my code'/'g/it'\\''s $(rm -rf ~)' && exec "\${SHELL:-sh}" -l`);
   assert.equal(M.shellQuote("a'b"), `'a'\\''b'`);
+});
+
+test("only plain paths may be moved, and only to or from this machine", () => {
+  assert.ok(M.movable("work/storefront-api"));
+  for (const bad of ["work", "work/a/b", "work/-rf", "--merge/x", "work/a b", "work/$(id)", "work/a;b", "../x", "work/..", ""])
+    assert.equal(M.movable(bad), false, bad);
+  assert.ok(M.canMove("", "macbook"));
+  assert.ok(M.canMove("macbook", ""));
+  assert.equal(M.canMove("", ""), false);
+  assert.equal(M.canMove("laptop", "macbook"), false);
+  assert.equal(M.canMove("", "-oProxyCommand=x"), false);
+});
+
+test("move command: one program, never arguments", () => {
+  assert.equal(M.moveProgram("move-project"), "move-project");
+  assert.equal(M.moveProgram("~/bin/mv.sh", "/home/u"), "/home/u/bin/mv.sh");
+  for (const bad of ["rm -rf", "-x", "a;b", "$(x)", "", null]) assert.equal(M.moveProgram(bad), "");
+});
+
+test("move arguments name both machines and pass nothing through a shell", () => {
+  assert.deepEqual(M.moveArgs("move-project", "work/api", "", "macbook", "desk").slice(7), ["move-project", "work/api", "desk", "macbook"]);
+  assert.deepEqual(M.moveArgs("move-project", "work/api", "macbook", "", "desk").slice(7), ["move-project", "work/api", "macbook", "desk"]);
+  assert.equal(M.moveArgs("", "work/api", "", "macbook", "desk"), null);
+  assert.equal(M.moveArgs("mv", "work/$(id)", "", "macbook", "desk"), null);
+  assert.equal(M.moveArgs("mv", "work/api", "a", "b", "desk"), null);
+  assert.equal(M.moveArgs("mv", "work/api", "", "macbook", ""), null);
+  const a = M.moveArgs("mv", "work/api", "", "macbook", "desk", { ok: "$(id)", failed: "`x`", key: "k" });
+  assert.equal(a[2], M.MOVE_SCRIPT);
+  assert.ok(!M.MOVE_SCRIPT.includes("work") && a[4] === "$(id)");
 });

@@ -72,12 +72,27 @@ Each name is a host `ssh` can reach without asking for a password (a key, and an
 - Clicking a remote project opens a terminal with an SSH session in its folder. The file manager and editor actions are for this machine only.
 - A `<project>.moved-to-<machine>` file beside your projects is shown as a note that the project moved; click it to jump to that machine.
 
+### Moving a project to another machine
+
+The plugin does not move anything itself, but it can hand a move to a program of yours:
+
+```bash
+omarchy bar set herremig.projects moveCommand move-project   # a program name or path, no arguments
+```
+
+It is run as `<program> <group>/<project> <from-machine> <to-machine>`, with this machine's host name as one of the two. With that set, drag a project onto a machine button: the buttons it can go to light up, and dropping asks before anything happens. The move then runs in a terminal, so you see its progress and any error.
+
+- One end of a move is always this machine: a project goes out to another machine or comes back.
+- Only projects whose group and name are plain (letters, digits, dot, dash, underscore) can be dragged.
+- What "move" means, and how safe it is, is up to your program. Make it copy and verify before it removes anything.
+
 ## From the keyboard or a script
 
 ```bash
 omarchy-shell herremig.projects toggle     # open or close the panel
 omarchy-shell herremig.projects find api   # open it with the filter filled in
 omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
+omarchy-shell herremig.projects move work/api laptop   # ask to move a project; you confirm in the panel
 omarchy-shell herremig.projects refresh    # rescan projects and sizes
 ```
 

@@ -61,5 +61,16 @@
   "moved.to": "→ moved to %1",
   "hint.machines": "↑↓ move · Tab next group · Ctrl+Tab next machine · Enter terminal · Shift+Enter files · Ctrl+Enter editor · Esc close",
   "hint.remote": "↑↓ move · Tab next group · Ctrl+Tab next machine · Enter SSH terminal · Esc close",
-  "hint.mouse.remote": "Click SSH terminal"
+  "hint.mouse.remote": "Click SSH terminal",
+  "hint.drag": "Drag a project onto a machine to move it there",
+  "drag.hint": "Drop on a highlighted machine to move it there",
+  "drag.to": "%1 → %2",
+  "move.title": "Move %1 from %2 to %3?",
+  "move.body": "It is copied and checked on the other machine before it is removed from %1. The move runs in a terminal.",
+  "move.confirm": "Move",
+  "move.cancel": "Cancel",
+  "move.keys": "Enter to move · Esc to cancel",
+  "move.done": "Moved.",
+  "move.failed": "The move did not finish",
+  "move.key": "Press any key to close "
 }

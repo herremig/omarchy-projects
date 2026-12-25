@@ -36,4 +36,10 @@ grep -q $'^P\twork\tapi\t' <<<"$remote"
 [[ $(tail -n 1 <<<"$remote") == T$'\t'* ]]
 # A host that reads as an ssh option is refused.
 ! "$here/bin/projects-scan" meta "$tmp/root" '-oProxyCommand=true' 2>/dev/null
+# The move runner: runs the command with its arguments, reports, never evals.
+script=$(node -e 'const fs=require("fs");const src=fs.readFileSync(process.argv[1],"utf8").replace(".pragma library","");process.stdout.write(new Function(src+";return MOVE_SCRIPT")())' "$here/Model.js")
+ran=$(PATH="$tmp:$PATH" bash -c "$script" move 'OK $(touch '"$tmp"'/pwned)' FAIL KEY printf '%s|' 'a b' '$(id)' </dev/null)
+grep -q 'a b|$(id)|' <<<"$ran" && grep -q 'OK $(touch' <<<"$ran" && [[ ! -e $tmp/pwned ]]
+ran=$(bash -c "$script" move OK FAIL KEY false </dev/null)
+grep -q 'FAIL (1)' <<<"$ran"
 echo "all tests passed"

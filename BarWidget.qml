@@ -41,6 +41,11 @@ Panel {
     var r = String(setting("remoteRoot", "~/Projects") || "").trim().replace(/\/+$/, "")
     return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 ? r : "~/Projects"
   }
+  // moveCommand: a program that moves a project between machines, run as
+  // `<program> <group>/<project> <from-machine> <to-machine>`. With it set,
+  // a project can be dragged onto a machine button. None by default.
+  readonly property string moveProgram: Model.moveProgram(setting("moveCommand", ""), Quickshell.env("HOME"))
+  readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
   readonly property int columnWidth: root.sp(390)
@@ -260,6 +265,9 @@ Panel {
       })
     } else {
       root.pointed = null
+      root.dragProject = null
+      root.dropTarget = null
+      root.pendingMove = null
     }
   }
 
@@ -313,6 +321,54 @@ Panel {
     root.cursor = firsts[next]
   }
 
+  // ---------------------------------------------------------------- moving
+
+  // The project being dragged, where the pointer is in the panel, and the
+  // machine button under it when a move there is possible (null otherwise).
+  property var dragProject: null
+  property point dragPos: Qt.point(0, 0)
+  property var dropTarget: null
+  // A move waiting for a yes: { path, from, to }, machines as "" or a host.
+  property var pendingMove: null
+
+  function machineLabel(key) {
+    return key === "" ? (root.localName !== "" ? root.localName : strings.t("machine.local")) : key
+  }
+
+  function dragMove(project, point) {
+    root.dragProject = project
+    root.dragPos = point
+    var over = panel.loadedContent ? panel.loadedContent.machineAt(point) : null
+    root.dropTarget = over !== null && Model.canMove(root.machine, over) ? over : null
+  }
+
+  function dragEnd() {
+    if (root.dragProject && root.dropTarget !== null)
+      root.askMove(root.dragProject.path, root.machine, root.dropTarget)
+    root.dragProject = null
+    root.dropTarget = null
+  }
+
+  function askMove(path, from, to) {
+    if (!root.canDrag || !Model.movable(path) || !Model.canMove(from, to)) return false
+    if (to !== "" && root.machineList.indexOf(to) === -1) return false
+    if (from !== "" && root.machineList.indexOf(from) === -1) return false
+    root.pendingMove = { path: path, from: from, to: to }
+    return true
+  }
+
+  // The move runs in a terminal, where its progress and any error show.
+  function confirmMove() {
+    var m = root.pendingMove
+    root.pendingMove = null
+    if (!m) return
+    var args = Model.moveArgs(root.moveProgram, m.path, m.from, m.to, root.localName,
+      { ok: strings.t("move.done"), failed: strings.t("move.failed"), key: strings.t("move.key") })
+    if (!args) return
+    Quickshell.execDetached(["omarchy-launch-terminal", "--"].concat(args))
+    root.close()
+  }
+
   function cycleMachine(direction) {
     var all = [""].concat(root.machineList)
     if (all.length < 2) return
@@ -352,6 +408,16 @@ Panel {
     function machine(name: string): string {
       if (name !== "" && root.machineList.indexOf(name) === -1) return "no such machine"
       root.machine = name
+      root.open()
+      return "ok"
+    }
+    // Ask to move a project from the machine it is listed on to another:
+    // `omarchy-shell herremig.projects move work/api macbook`. Opens the panel
+    // on its confirmation; nothing moves until that is answered there.
+    function move(path: string, to: string): string {
+      var target = to === root.localName ? "" : to
+      if (!root.canDrag) return "no move command set"
+      if (!root.askMove(path, root.machine, target)) return "cannot move that"
       root.open()
       return "ok"
     }
@@ -441,13 +507,19 @@ Panel {
     id: pill
     property string text: ""
     property bool selected: false
+    // For a machine button: the machine it stands for, "" being this one.
+    property var machineKey: null
+    readonly property bool dropOk: machineKey !== null && root.dragProject !== null && Model.canMove(root.machine, machineKey)
+    readonly property bool dropHot: dropOk && root.dropTarget === machineKey
     signal clicked()
     implicitWidth: pillText.implicitWidth + root.sp(20)
     implicitHeight: root.sp(26)
     radius: Style.cornerRadius
-    color: selected ? Qt.alpha(root.accent, 0.22) : pillMouse.containsMouse ? Style.hoverFill : "transparent"
-    border.width: Math.max(1, root.sp(1))
-    border.color: selected ? Qt.alpha(root.accent, 0.8) : Qt.alpha(root.foreground, 0.18)
+    color: dropHot ? Qt.alpha(root.green, 0.35) : dropOk ? Qt.alpha(root.green, 0.12)
+      : selected ? Qt.alpha(root.accent, 0.22) : pillMouse.containsMouse ? Style.hoverFill : "transparent"
+    border.width: Math.max(1, root.sp(dropOk ? 2 : 1))
+    border.color: dropOk ? Qt.alpha(root.green, dropHot ? 1 : 0.7)
+      : selected ? Qt.alpha(root.accent, 0.8) : Qt.alpha(root.foreground, 0.18)
     PlainText {
       id: pillText
       anchors.centerIn: parent
@@ -470,6 +542,7 @@ Panel {
     readonly property var project: modelData
     readonly property bool isCursor: root.cursor === project.flat
     readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
+    readonly property bool movable: root.canDrag && Model.movable(project.path)
     readonly property bool sideBranch: project.git && project.branch !== "" && project.branch !== "main" && project.branch !== "master"
 
     width: parent ? parent.width : 0
@@ -559,11 +632,26 @@ Panel {
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      // Dragging a row onto a machine button moves the project there.
+      property real pressX: 0
+      property real pressY: 0
+      property bool dragged: false
+      preventStealing: row.movable
+      onPressed: function(mouse) { pressX = mouse.x; pressY = mouse.y; dragged = false }
+      onPositionChanged: function(mouse) {
+        if (!pressed || !row.movable || !(mouse.buttons & Qt.LeftButton) || !panel.loadedContent) return
+        if (!dragged && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) < root.sp(12)) return
+        dragged = true
+        root.dragMove(row.project, rowMouse.mapToItem(panel.loadedContent, mouse.x, mouse.y))
+      }
+      onReleased: if (dragged) root.dragEnd()
+      onCanceled: { dragged = false; root.dragProject = null; root.dropTarget = null }
       onContainsMouseChanged: {
         if (containsMouse) root.pointed = row.project
         else if (root.pointed === row.project) root.pointed = null
       }
       onClicked: function(mouse) {
+        if (dragged) { dragged = false; return }
         root.launch(row.project, mouse.button === Qt.RightButton ? "files"
           : mouse.button === Qt.MiddleButton ? "editor" : "terminal")
       }
@@ -593,6 +681,17 @@ Panel {
         + (root.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + root.sp(24))
         + gap + footer.height
 
+      // The machine button under a point of the panel, or null.
+      function machineAt(point) {
+        for (var i = 0; i < machineRow.children.length; i++) {
+          var item = machineRow.children[i]
+          if (!item || item.machineKey === undefined || item.machineKey === null || !item.visible) continue
+          var p = body.mapToItem(item, point.x, point.y)
+          if (p.x >= 0 && p.y >= 0 && p.x <= item.width && p.y <= item.height) return item.machineKey
+        }
+        return null
+      }
+
       // Keep the keyboard's row in view.
       function reveal(item) {
         var p = item.mapToItem(groupsRow, 0, 0)
@@ -610,12 +709,14 @@ Panel {
         spacing: body.gap
 
         RowLayout {
+          id: machineRow
           visible: root.machineList.length > 0
           width: parent.width
           spacing: root.sp(8)
 
           Pill {
-            text: root.localName !== "" ? root.localName : strings.t("machine.local")
+            machineKey: ""
+            text: root.machineLabel("")
             selected: root.machine === ""
             onClicked: { root.machine = ""; field.forceActiveFocus() }
           }
@@ -623,6 +724,7 @@ Panel {
             model: root.machineList
             delegate: Pill {
               required property string modelData
+              machineKey: modelData
               text: modelData
               selected: root.machine === modelData
               onClicked: { root.machine = modelData; field.forceActiveFocus() }
@@ -634,7 +736,8 @@ Panel {
             elide: Text.ElideRight
             font.pixelSize: root.fs(Style.font.bodySmall)
             color: root.scanInfo.offline ? root.orange : root.dim
-            text: !root.remote ? ""
+            text: root.dragProject ? strings.t("drag.hint")
+              : !root.remote ? (root.canDrag ? strings.t("hint.drag") : "")
               : root.scanInfo.offline && root.scanInfo.scannedAt > 0
                 ? strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt))
               : root.scanInfo.offline ? strings.t("remote.unreachable").arg(root.machine)
@@ -704,6 +807,13 @@ Panel {
             }
             Keys.priority: Keys.BeforeItem
             Keys.onPressed: function(event) {
+              if (root.pendingMove) {
+                // Only an answer to the question gets through.
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.confirmMove()
+                else if (event.key === Qt.Key_Escape) root.pendingMove = null
+                event.accepted = true
+                return
+              }
               if (event.key === Qt.Key_Down) root.move(1)
               else if (event.key === Qt.Key_Up) root.move(-1)
               else if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(1)
@@ -888,6 +998,83 @@ Panel {
                     onClicked: root.follow(note.modelData)
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+
+      // The dragged project, following the pointer.
+      Rectangle {
+        visible: root.dragProject !== null
+        z: 20
+        x: Math.max(0, Math.min(body.width - width, root.dragPos.x + root.sp(12)))
+        y: Math.max(0, Math.min(body.height - height, root.dragPos.y + root.sp(10)))
+        width: ghostText.implicitWidth + root.sp(20)
+        height: ghostText.implicitHeight + root.sp(10)
+        radius: Style.cornerRadius
+        color: Commons.Color.popups.background
+        border.width: Math.max(1, root.sp(1))
+        border.color: root.dropTarget !== null ? root.green : Qt.alpha(root.foreground, 0.4)
+        PlainText {
+          id: ghostText
+          anchors.centerIn: parent
+          font.pixelSize: root.fs(Style.font.bodySmall)
+          color: root.dropTarget !== null ? root.green : root.foreground
+          text: !root.dragProject ? ""
+            : root.dropTarget !== null ? strings.t("drag.to").arg(root.dragProject.path).arg(root.machineLabel(root.dropTarget))
+            : root.dragProject.path
+        }
+      }
+
+      // The question a drop asks. Nothing moves until it is answered.
+      Rectangle {
+        visible: root.pendingMove !== null
+        z: 30
+        anchors.fill: parent
+        color: Qt.alpha(Commons.Color.popups.background, 0.88)
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: function(wheel) { wheel.accepted = true } }
+
+        Rectangle {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - root.sp(24), root.sp(520))
+          height: ask.implicitHeight + root.sp(36)
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: Math.max(1, root.sp(1))
+          border.color: Qt.alpha(root.orange, 0.8)
+
+          Column {
+            id: ask
+            anchors.centerIn: parent
+            width: parent.width - root.sp(36)
+            spacing: root.sp(10)
+            readonly property var m: root.pendingMove || ({ path: "", from: "", to: "" })
+
+            PlainText {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              font.pixelSize: root.fs(Style.font.subtitle)
+              font.bold: true
+              text: strings.t("move.title").arg(ask.m.path).arg(root.machineLabel(ask.m.from)).arg(root.machineLabel(ask.m.to))
+            }
+            PlainText {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              color: root.dim
+              font.pixelSize: root.fs(Style.font.bodySmall)
+              text: strings.t("move.body").arg(root.machineLabel(ask.m.from))
+            }
+            Row {
+              spacing: root.sp(8)
+              Pill { text: strings.t("move.confirm"); selected: true; onClicked: { root.confirmMove() } }
+              Pill { text: strings.t("move.cancel"); onClicked: { root.pendingMove = null; field.forceActiveFocus() } }
+              PlainText {
+                anchors.verticalCenter: parent.verticalCenter
+                leftPadding: root.sp(8)
+                color: root.dim
+                font.pixelSize: root.fs(Style.font.caption)
+                text: strings.t("move.keys")
               }
             }
           }

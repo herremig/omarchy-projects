@@ -269,3 +269,41 @@ function parseThemeColors(text) {
   }
   return out
 }
+
+// ---- moving a project to another machine
+
+// A path a move command is given: two plain segments, nothing a shell or an
+// option parser could read another way.
+function movable(path) {
+  return typeof path === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(path) && path.length <= 2 * MAX_NAME
+}
+
+// Machines are "" for this one or a host name. A move has this machine at
+// one end: it sends a project out or brings one back.
+function canMove(from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || from === to) return false
+  if (from !== "" && to !== "") return false
+  return validHost(from === "" ? to : from)
+}
+
+// The `moveCommand` setting: one program, by name or path, no arguments.
+function moveProgram(value, home) {
+  var v = String(value || "").trim()
+  if (v.indexOf("~/") === 0 && home) v = home + v.slice(1)
+  return /^[A-Za-z0-9_\/][A-Za-z0-9._\/-]{0,255}$/.test(v) ? v : ""
+}
+
+// Runs "$@" after three messages, says how it went, and waits for a key.
+var MOVE_SCRIPT = 'ok=$1; failed=$2; key=$3; shift 3; "$@"; s=$?; echo; '
+  + 'if [ "$s" -eq 0 ]; then printf "%s\\n" "$ok"; else printf "%s (%s)\\n" "$failed" "$s"; fi; '
+  + 'omarchy-shell -q herremig.projects refresh >/dev/null 2>&1; '
+  + 'read -n 1 -s -r -p "$key"; echo'
+
+// What to run in a terminal for a move, as an argument list, or null when
+// any part is unfit. `local` is this machine's name.
+function moveArgs(program, path, from, to, local, messages) {
+  if (!program || !movable(path) || !canMove(from, to) || !validHost(local)) return null
+  var m = messages || {}
+  return ["bash", "-c", MOVE_SCRIPT, "move", String(m.ok || "Moved."), String(m.failed || "The move did not finish"),
+    String(m.key || "Press any key to close"), program, path, from === "" ? local : from, to === "" ? local : to]
+}
