@@ -125,9 +125,11 @@ test("moved notes are listed with their group and follow the filter", () => {
 });
 
 test("scan time and offline marker", () => {
-  assert.deepEqual(M.info(sample), { scannedAt: 0, offline: false });
-  assert.deepEqual(M.info(sample + "\nT\t1700000000\nX\n"), { scannedAt: 1700000000, offline: true });
-  assert.deepEqual(M.info("T\tsoon\nX-ray"), { scannedAt: 0, offline: false });
+  assert.deepEqual(M.info(sample), { scannedAt: 0, offline: false, reason: "" });
+  assert.deepEqual(M.info(sample + "\nT\t1700000000\nX\n"), { scannedAt: 1700000000, offline: true, reason: "" });
+  assert.deepEqual(M.info("T\tsoon\nX-ray"), { scannedAt: 0, offline: false, reason: "" });
+  const why = M.info("X\tssh: connect to host 10.0.0.1 port 22: Connection timed out\x1b[0m" + "!".repeat(300));
+  assert.ok(why.offline && why.reason.startsWith("ssh: connect to host") && why.reason.length === 160 && !/[\x00-\x1f]/.test(why.reason));
 });
 
 test("machines: valid, distinct host names only", () => {

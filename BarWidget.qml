@@ -382,6 +382,10 @@ Panel {
     if (panel.loadedContent) panel.loadedContent.field.text = note.name
   }
 
+  readonly property string unreachableText: scanInfo.reason !== ""
+    ? strings.t("remote.unreachable.why").arg(machine).arg(scanInfo.reason)
+    : strings.t("remote.unreachable").arg(machine)
+
   readonly property string shownRoot: remote ? machine + ":" + remoteRoot
     : projectsRoot.indexOf(Quickshell.env("HOME") + "/") === 0 ? "~" + projectsRoot.slice(Quickshell.env("HOME").length) : projectsRoot
 
@@ -740,7 +744,7 @@ Panel {
               : !root.remote ? (root.canDrag ? strings.t("hint.drag") : "")
               : root.scanInfo.offline && root.scanInfo.scannedAt > 0
                 ? strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt))
-              : root.scanInfo.offline ? strings.t("remote.unreachable").arg(root.machine)
+              : root.scanInfo.offline ? root.unreachableText
               : !root.loaded ? strings.t("remote.connecting").arg(root.machine)
               : strings.t("remote.live").arg(root.shownRoot)
           }
@@ -866,7 +870,7 @@ Panel {
         anchors.topMargin: body.gap + root.sp(12)
         anchors.horizontalCenter: parent.horizontalCenter
         text: !root.loaded && root.groups.length === 0 ? strings.t("scanning")
-          : root.groups.length === 0 && root.scanInfo.offline ? strings.t("remote.unreachable").arg(root.machine)
+          : root.scanInfo.offline && (root.groups.length === 0 || root.scanInfo.reason !== "") ? root.unreachableText
           : root.groups.length === 0 ? strings.t("empty").arg(root.shownRoot) : strings.t("empty.filtered")
         color: root.dim
       }

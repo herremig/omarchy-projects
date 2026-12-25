@@ -72,5 +72,6 @@
   "move.keys": "Enter to move · Esc to cancel",
   "move.done": "Moved.",
   "move.failed": "The move did not finish",
-  "move.key": "Press any key to close "
+  "move.key": "Press any key to close ",
+  "remote.unreachable.why": "Can't reach %1: %2"
 }

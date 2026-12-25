@@ -18,15 +18,16 @@
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
 #   T <epoch>                         when the scan was made
-#   X                                 the host could not be reached; what
-#                                     precedes is the last scan that worked
+#   X <reason>                        the host could not be reached, with what
+#                                     ssh said; what precedes is the last scan
+#                                     that worked
 # ahead and behind are -1 when the branch has no upstream. Nothing here
 # changes a project: git runs without optional locks.
 set -u
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herremig.projects"
-ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
 # One cache per host and root, so switching never shows another's projects.
 use_cache() {
@@ -167,7 +168,24 @@ resolve() {
 # Runs one of the remote-* modes below on the host, feeding it this file.
 remote() {
   local host=$1 mode=$2 root=$3
-  limited 90 ssh "${ssh_opts[@]}" "$host" "bash -s -- $mode $(printf '%q' "$root")" <"$0" 2>/dev/null
+  limited 90 ssh "${ssh_opts[@]}" "$host" "bash -s -- $mode $(printf '%q' "$root")" <"$0"
+}
+
+# Scans a host into $1, with ssh's complaints in $1.err. One more try when
+# the connection itself failed (ssh exits 255): a laptop on Wi-Fi can miss
+# the first knock.
+remote_meta() {
+  local out=$1 host=$2 root=$3 try
+  for try in 1 2; do
+    remote "$host" remote-meta "$root" >"$out" 2>"$out.err"
+    local status=$?
+    [[ $status -eq 0 && $(tail -n 1 "$out") == T$'\t'* ]] && return 0
+    [[ $status -eq 255 && $try -eq 1 ]] || break
+    sleep 1
+  done
+  [[ $status -eq 0 ]] && echo "the scan did not finish" >>"$out.err"
+  [[ $status -eq 124 ]] && echo "the scan took too long" >>"$out.err"
+  return 1
 }
 
 meta() {
@@ -179,15 +197,18 @@ meta() {
     [[ -d $root ]] && scan_meta "$root" >"$tmp" && ok=1
   else
     # The last line tells a finished scan from a dropped connection.
-    remote "$host" remote-meta "$root" >"$tmp" && [[ $(tail -n 1 "$tmp") == T$'\t'* ]] && ok=1
+    remote_meta "$tmp" "$host" "$root" && ok=1
   fi
+  local reason=""
+  [[ -s $tmp.err ]] && reason=$(grep -v '^[[:space:]]*$' "$tmp.err" | tail -n 1 | tr -d '\t\r' | cut -c1-160)
+  rm -f "$tmp.err"
   if (( ok )); then
     mv -f "$tmp" "$meta_cache"
     cat "$meta_cache"
   else
     rm -f "$tmp"
     cat "$meta_cache" 2>/dev/null
-    [[ -n $host ]] && printf 'X\n'
+    [[ -n $host ]] && printf 'X\t%s\n' "$reason"
   fi
   cat "$sizes_cache" 2>/dev/null
   return 0
@@ -205,7 +226,7 @@ sizes() {
     root=$(resolve "$root")
     [[ -d $root ]] && scan_sizes "$root" >"$tmp"
   else
-    remote "$host" remote-sizes "$root" >"$tmp" || { rm -f "$tmp"; return 0; }
+    remote "$host" remote-sizes "$root" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
   fi
   mv -f "$tmp" "$sizes_cache"
   cat "$sizes_cache"

@@ -105,13 +105,16 @@ function parse(output) {
   return groups
 }
 
-// When the scan was made, and whether its host could not be reached (what
-// was parsed is then the last scan that worked).
+// When the scan was made, and whether its host could not be reached and what
+// ssh said about it (what was parsed is then the last scan that worked).
 function info(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
-  var out = { scannedAt: 0, offline: false }
+  var out = { scannedAt: 0, offline: false, reason: "" }
   for (var i = 0; i < lines.length; i++) {
-    if (lines[i] === "X") out.offline = true
+    if (lines[i] === "X" || lines[i].indexOf("X\t") === 0) {
+      out.offline = true
+      out.reason = lines[i].slice(2).replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 160)
+    }
     else if (lines[i].indexOf("T\t") === 0) out.scannedAt = count(lines[i].slice(2), 0)
   }
   return out
