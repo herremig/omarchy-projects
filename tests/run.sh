@@ -17,10 +17,11 @@ grep -A1 'component PlainText: Text {' "$here/BarWidget.qml" | grep -q 'textForm
 # The scanner against a made-up tree, hostile names included.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/root/work/api" "$tmp/root/work/.hidden" "$tmp/root/.secret/x" "$tmp/root/play/<b>bold" "$tmp/root/empty" "$tmp/root/work/tab	name"
-touch "$tmp/root/work/api/package.json" "$tmp/root/loose.txt"
+touch "$tmp/root/work/api/package.json" "$tmp/root/work/api/README.md" "$tmp/root/loose.txt"
 out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | sort)
 grep -q $'^G\tempty$' <<<"$out"
-grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode$' <<<"$out"
+grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md$' <<<"$out"
+grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)

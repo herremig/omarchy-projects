@@ -33,6 +33,7 @@ Type to filter by group, name, branch or kind:
 | Open a terminal in the project | Click | `Enter` |
 | Open it in the file manager | Right click | `Shift+Enter` |
 | Open it in your editor | Middle click | `Ctrl+Enter` |
+| Open its `README.md` in your default markdown program | Click the README icon on the row | `Ctrl+O` |
 | Move between projects | | `↑` `↓`, `Tab` for the next group |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |

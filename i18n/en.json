@@ -52,7 +52,7 @@
   "detail.noUpstream": "No upstream",
   "detail.noGit": "Not a git repository",
   "hint": "↑↓ move · Tab next group · Enter terminal · Shift+Enter files · Ctrl+Enter editor · Esc close",
-  "hint.mouse": "Click terminal · Right click files · Middle click editor",
+  "hint.mouse": "Click terminal · Right click files · Middle click editor · README icon opens it",
   "machine.local": "This machine",
   "remote.connecting": "Connecting to %1…",
   "remote.live": "%1",

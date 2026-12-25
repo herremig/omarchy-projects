@@ -14,7 +14,8 @@
 #
 # Output is tab-separated lines:
 #   G <group>
-#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind>
+#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme>
+#                                     readme is the README.md's file name, or empty
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
 #   T <epoch>                         when the scan was made
@@ -112,8 +113,13 @@ one() {
     fi
   fi
 
-  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")"
+  local readme="" candidate
+  for candidate in README.md readme.md Readme.md ReadMe.md; do
+    [[ -f $dir/$candidate ]] && { readme=$candidate; break; }
+  done
+
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme"
 }
 
 size() {

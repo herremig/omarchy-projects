@@ -25,7 +25,7 @@ test("parses groups, projects and sizes; a later size wins", () => {
   assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
   const api = g[2].projects.find(p => p.name === "api");
   assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
-    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", sizeKb: 4096 });
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", sizeKb: 4096 });
   assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
 });
 
@@ -173,4 +173,12 @@ test("move arguments name both machines and pass nothing through a shell", () =>
   const a = M.moveArgs("mv", "work/api", "", "macbook", "desk", { ok: "$(id)", failed: "`x`", key: "k" });
   assert.equal(a[2], M.MOVE_SCRIPT);
   assert.ok(!M.MOVE_SCRIPT.includes("work") && a[4] === "$(id)");
+});
+
+test("readme: only a README.md file name is kept", () => {
+  const r = name => M.parse(P("work", "x") + "\t" + name)[0].projects[0].readme;
+  assert.equal(r("README.md"), "README.md");
+  assert.equal(r("readme.md"), "readme.md");
+  for (const bad of ["../../etc/passwd", "README.md/../x", "run.sh", "README.md extra", ""]) assert.equal(r(bad), "", bad);
+  assert.equal(M.parse(P("work", "old"))[0].projects[0].readme, "");
 });

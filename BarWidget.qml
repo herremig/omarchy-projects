@@ -279,14 +279,18 @@ Panel {
     if (!project) return
     if (root.remote) {
       // Only a terminal reaches another machine: an SSH session in the folder.
-      if (how !== "terminal" || !Model.validHost(root.machine)) return
+      if (how !== "terminal" || !Model.validHost(root.machine)) return  // a README there has no program here
       Quickshell.execDetached(["omarchy-launch-terminal", "--", "ssh", "-t", root.machine,
         Model.remoteCommand(root.remoteRoot, project.path)])
       root.close()
       return
     }
     var dir = root.projectsRoot + "/" + project.path
-    if (how === "files") Quickshell.execDetached(["xdg-open", dir])
+    if (how === "readme") {
+      // xdg-open hands it to the default program for markdown files.
+      if (!project.readme) return
+      Quickshell.execDetached(["xdg-open", dir + "/" + project.readme])
+    } else if (how === "files") Quickshell.execDetached(["xdg-open", dir])
     else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
     else Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + dir])
     root.close()
@@ -556,6 +560,9 @@ Panel {
     onIsCursorChanged: if (isCursor) root.reveal(row)
 
     RowLayout {
+      // Above the row's own mouse area, so the README icon gets its clicks;
+      // the texts take none and let the row have the rest.
+      z: 1
       anchors.fill: parent
       anchors.leftMargin: root.sp(8)
       anchors.rightMargin: root.sp(8)
@@ -574,6 +581,34 @@ Panel {
         elide: Text.ElideRight
         Layout.fillWidth: true
         Layout.minimumWidth: root.sp(60)
+      }
+      // Opens the project's README.md in the default markdown program.
+      Item {
+        visible: !root.remote && row.project.readme !== ""
+        Layout.preferredWidth: root.sp(22)
+        Layout.fillHeight: true
+        PlainText {
+          anchors.centerIn: parent
+          text: "\u{F0F5B}"
+          color: readmeMouse.containsMouse ? root.accent : root.dim
+          font.pixelSize: root.fs(Style.font.title)
+        }
+        Rectangle {
+          anchors.centerIn: parent
+          width: parent.width
+          height: width
+          radius: Style.cornerRadius
+          color: readmeMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
+          z: -1
+        }
+        MouseArea {
+          id: readmeMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
+          onClicked: root.launch(row.project, "readme")
+        }
       }
       PlainText {
         visible: row.sideBranch
@@ -832,6 +867,7 @@ Panel {
                 else if (root.flag !== "all") root.flag = "all"
                 else root.close()
               } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
+              else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
               else return
               event.accepted = true
             }

@@ -42,7 +42,7 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, sizeKb }], moved: [{ name, to }] }] with groups in
+// ahead, behind, kind, readme, sizeKb }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
 // same project wins. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
@@ -67,7 +67,7 @@ function parse(output) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
       if (validName(f[1])) group(f[1])
-    } else if (f[0] === "P" && f.length === 10) {
+    } else if (f[0] === "P" && (f.length === 10 || f.length === 11)) {
       if (!validName(f[1]) || !validName(f[2]) || total >= MAX_PROJECTS) continue
       var path = f[1] + "/" + f[2]
       if (byPath["p:" + path]) continue
@@ -82,6 +82,8 @@ function parse(output) {
         ahead: count(f[7], -1),
         behind: count(f[8], -1),
         kind: KINDS.indexOf(f[9]) !== -1 ? f[9] : "folder",
+        // Only ever a file named README.md, in whatever case: it is opened.
+        readme: /^readme\.md$/i.test(f[10] || "") ? f[10] : "",
         sizeKb: -1
       }
       byPath["p:" + path] = p
