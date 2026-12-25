@@ -23,11 +23,18 @@ Panel {
   ipcTarget: "herremig.projects"
   manageIpc: false
 
-  // ---- Settings: change these to taste ------------------------------------
-  // Where the projects live: <root>/<group>/<project>.
-  readonly property string projectsRoot: Quickshell.env("HOME") + "/Projects"
-  // Scales the panel's text and spacing: 1 is the shell's own size.
-  readonly property real zoom: 1.3
+  // ---- Settings: `omarchy bar set herremig.projects <key> <value>` ----------
+  // root: where the projects live, <root>/<group>/<project>. ~/Projects when
+  // empty; an absolute path or one starting with ~/ otherwise.
+  readonly property string projectsRoot: {
+    var home = Quickshell.env("HOME")
+    var r = String(setting("root", "") || "").trim()
+    if (r.indexOf("~/") === 0) r = home + r.slice(1)
+    r = r.replace(/\/+$/, "")
+    return r.charAt(0) === "/" && r.length <= 1024 ? r : home + "/Projects"
+  }
+  // zoom: scales the panel's text and spacing; 1 is the shell's own size.
+  readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
   readonly property int columnWidth: root.sp(390)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
@@ -55,6 +62,15 @@ Panel {
     : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
   readonly property bool busy: metaProc.running || sizesProc.running
   property bool forceSizes: false
+
+  // Another root is another set of projects: start from nothing.
+  onProjectsRootChanged: {
+    metaText = ""
+    sizeText = ""
+    loaded = false
+    cursor = -1
+    if (opened) scan(false)
+  }
 
   onShownChanged: {
     pointed = null
@@ -137,7 +153,7 @@ Panel {
   // The last results, so the panel has something to show at once.
   Process {
     id: cachedProc
-    command: [root.cli, "cached"]
+    command: [root.cli, "cached", root.projectsRoot]
     stdout: StdioCollector { id: cachedOut; waitForEnd: true }
     onExited: if (!root.loaded) root.metaText = cachedOut.text
   }
@@ -172,7 +188,8 @@ Panel {
       root.scan(false)
       Qt.callLater(function() {
         if (!panel.loadedContent) return
-        panel.loadedContent.field.text = ""
+        if (root.pendingFilter === "") panel.loadedContent.field.text = ""
+        else root.applyPendingFilter()
         panel.loadedContent.forceActiveFocus()
       })
     } else {
@@ -222,6 +239,13 @@ Panel {
     root.cursor = firsts[next]
   }
 
+  property string pendingFilter: ""
+  function applyPendingFilter() {
+    if (!panel.loadedContent || root.pendingFilter === "") return
+    panel.loadedContent.field.text = root.pendingFilter
+    root.pendingFilter = ""
+  }
+
   function reveal(item) {
     if (panel.loadedContent) panel.loadedContent.reveal(item)
   }
@@ -233,6 +257,12 @@ Panel {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function refresh(): string { root.scan(true); return "ok" }
+    // Open with the filter filled in: `omarchy-shell herremig.projects find api`.
+    function find(text: string): void {
+      root.open()
+      root.pendingFilter = String(text || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 80)
+      Qt.callLater(root.applyPendingFilter)
+    }
   }
 
   // ---------------------------------------------------------------- bar icon
@@ -451,7 +481,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(panel.padding * 2 + Math.max(root.sp(720),
+    contentWidth: panel.fittedContentWidth(panel.padding * 2 + Math.max(root.sp(900),
       Math.max(1, root.shown.groups.length) * root.columnWidth
       + Math.max(0, root.shown.groups.length - 1) * root.sp(18)))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
@@ -531,6 +561,7 @@ Panel {
             Layout.fillWidth: true
             placeholderText: strings.t("filter.placeholder")
             maximumLength: 80
+            Component.onCompleted: root.applyPendingFilter()
             foreground: root.foreground
             font.family: root.fontFamily
             font.pixelSize: root.fs(Style.font.body)

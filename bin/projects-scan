@@ -4,7 +4,7 @@
 #   projects-scan meta <root>            groups, projects, activity and git state
 #   projects-scan sizes <root> [max-age] disk use; silent when the cache is
 #                                        younger than max-age seconds
-#   projects-scan cached                 the last meta and sizes results, at once
+#   projects-scan cached <root>          the last meta and sizes results, at once
 #
 # Output is tab-separated lines:
 #   G <group>
@@ -17,8 +17,13 @@ export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 
 self=$(readlink -f "$0")
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herremig.projects"
-meta_cache="$cache_dir/meta.tsv"
-sizes_cache="$cache_dir/sizes.tsv"
+# One cache per root, so switching roots never shows the other's projects.
+use_cache() {
+  local key
+  key=$(printf '%s' "$1" | md5sum | cut -c1-12)
+  meta_cache="$cache_dir/meta-$key.tsv"
+  sizes_cache="$cache_dir/sizes-$key.tsv"
+}
 
 # Folders that hold dependencies or caches, not work: skipped when looking
 # for the newest file.
@@ -121,11 +126,11 @@ sizes() {
 }
 
 case ${1:-} in
-meta) [[ -d ${2:-} ]] && meta "$2" ;;
-sizes) [[ -d ${2:-} ]] && sizes "$2" "${3:-0}" ;;
-cached) cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
+meta) [[ -d ${2:-} ]] && use_cache "$2" && meta "$2" ;;
+sizes) [[ -d ${2:-} ]] && use_cache "$2" && sizes "$2" "${3:-0}" ;;
+cached) use_cache "${2:-}" && cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
 one) one "$2" "$3" ;;
 size) size "$2" "$3" ;;
-*) echo "usage: projects-scan meta <root> | sizes <root> [max-age] | cached" >&2; exit 2 ;;
+*) echo "usage: projects-scan meta <root> | sizes <root> [max-age] | cached <root>" >&2; exit 2 ;;
 esac
 exit 0

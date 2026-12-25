@@ -26,5 +26,6 @@ grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
 grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 600) ]]
-[[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached | grep -c '^[GPS]') -ge 5 ]]
+[[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root" | grep -c '^[GPS]') -ge 5 ]]
+[[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/other") ]]
 echo "all tests passed"
