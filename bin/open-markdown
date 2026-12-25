@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Opens a markdown file in the default program for markdown files.
+#
+#   open-markdown [--print] <file>
+#
+# xdg-open alone is not enough: outside the big desktops it guesses a file's
+# type from its contents, calls a README.md plain text, and opens the text
+# editor. So this asks which program handles text/markdown and starts that
+# one with the file. --print only says what it would run.
+set -u
+
+print=""
+[[ ${1:-} == --print ]] && { print=1; shift; }
+file=${1:-}
+[[ -f $file ]] || { echo "open-markdown: no such file: $file" >&2; exit 2; }
+
+run() { if [[ -n $print ]]; then printf '%s\n' "$*"; else exec "$@"; fi; }
+
+app=$(xdg-mime query default text/markdown 2>/dev/null)
+[[ -n $app ]] || app=$(xdg-mime query default text/x-markdown 2>/dev/null)
+
+if [[ $app =~ ^[A-Za-z0-9._-]+\.desktop$ ]] && command -v gtk-launch >/dev/null 2>&1; then
+  run gtk-launch "$app" "$file"
+elif command -v gio >/dev/null 2>&1; then
+  # gio knows a .md file is markdown and picks the same default.
+  run gio open "$file"
+else
+  run xdg-open "$file"
+fi

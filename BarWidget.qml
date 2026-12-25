@@ -54,6 +54,7 @@ Panel {
   // -------------------------------------------------------------------------
 
   readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
+  readonly property string markdownOpener: Qt.resolvedUrl("bin/open-markdown").toString().replace(/^file:\/\//, "")
 
   // ---- data: the scanner's raw lines, kept per machine and root.
   // The machine shown: "" is this one, otherwise one of machineList.
@@ -287,9 +288,10 @@ Panel {
     }
     var dir = root.projectsRoot + "/" + project.path
     if (how === "readme") {
-      // xdg-open hands it to the default program for markdown files.
+      // The default program for markdown files; see bin/open-markdown for
+      // why this is not xdg-open.
       if (!project.readme) return
-      Quickshell.execDetached(["xdg-open", dir + "/" + project.readme])
+      Quickshell.execDetached([root.markdownOpener, dir + "/" + project.readme])
     } else if (how === "files") Quickshell.execDetached(["xdg-open", dir])
     else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
     else Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + dir])

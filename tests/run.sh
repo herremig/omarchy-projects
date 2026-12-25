@@ -6,6 +6,15 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 node --test "$here/tests/model.test.mjs"
 python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$here"/i18n/*.json "$here/manifest.json"
 bash -n "$here/bin/projects-scan"
+bash -n "$here/bin/open-markdown"
+# A README opens with the handler for markdown, whatever its contents look like.
+shim=$(mktemp -d)
+printf '#!/bin/sh\necho viewer.desktop\n' > "$shim/xdg-mime"; printf '#!/bin/sh\n' > "$shim/gtk-launch"; chmod +x "$shim"/*
+[[ $(PATH="$shim:$PATH" "$here/bin/open-markdown" --print "$here/README.md") == "gtk-launch viewer.desktop $here/README.md" ]]
+printf '#!/bin/sh\necho "evil;rm.desktop x"\n' > "$shim/xdg-mime"
+[[ $(PATH="$shim:$PATH" "$here/bin/open-markdown" --print "$here/README.md") != gtk-launch* ]]
+! "$here/bin/open-markdown" --print "$here/nope.md" 2>/dev/null
+rm -rf "$shim"
 
 # Folder and branch names are untrusted: the only Text in the panel is the
 # PlainText component, which fixes textFormat.
