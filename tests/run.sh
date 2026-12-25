@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Regression checks for Projects. Run: tests/run.sh
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+
+node --test "$here/tests/model.test.mjs"
+python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$here"/i18n/*.json "$here/manifest.json"
+bash -n "$here/bin/projects-scan"
+
+# Folder and branch names are untrusted: the only Text in the panel is the
+# PlainText component, which fixes textFormat.
+texts=$(grep -cE '(^|[^A-Za-z])Text \{' "$here/BarWidget.qml")
+[[ $texts -eq 1 ]] || { echo "BarWidget.qml must use PlainText, found $texts bare Text items"; exit 1; }
+grep -q 'component PlainText: Text {' "$here/BarWidget.qml"
+grep -A1 'component PlainText: Text {' "$here/BarWidget.qml" | grep -q 'textFormat: Text.PlainText'
+
+# The scanner against a made-up tree, hostile names included.
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/root/work/api" "$tmp/root/work/.hidden" "$tmp/root/.secret/x" "$tmp/root/play/<b>bold" "$tmp/root/empty" "$tmp/root/work/tab	name"
+touch "$tmp/root/work/api/package.json" "$tmp/root/loose.txt"
+out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | sort)
+grep -q $'^G\tempty$' <<<"$out"
+grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode$' <<<"$out"
+grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
+! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
+sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
+grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
+[[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 600) ]]
+[[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached | grep -c '^[GPS]') -ge 5 ]]
+echo "all tests passed"

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "herremig.projects",
+  "name": "Projects",
+  "version": "0.2.0",
+  "author": "herremig",
+  "license": "MIT",
+  "description": "A control center for the projects under ~/Projects: grouped by first-level folder, most recently worked on first, with a filter, git state, last activity and disk use.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Projects",
+    "description": "Click to see every project under ~/Projects grouped by its first-level folder, most recently worked on first. Type to filter; see each project's branch, uncommitted and unpushed work, when it was last worked on and its size. Open one in a terminal, the file manager or your editor.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

@@ -1,0 +1,761 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// Projects: a control center for ~/Projects/<group>/<project>.
+//
+// The bar icon opens a panel with one column per group, the most recently
+// worked on project first. Each row shows what kind of project it is, its
+// branch, uncommitted and unpushed work, when it was last worked on and its
+// size. Typing filters; the tiles at the top narrow to projects active this
+// week, with uncommitted changes, or with commits to push.
+//
+// bin/projects-scan reads the folders and git; this file only draws what
+// Model.js makes of its output. Nothing runs while the panel is closed.
+Panel {
+  id: root
+  moduleName: "herremig.projects"
+  ipcTarget: "herremig.projects"
+  manageIpc: false
+
+  // ---- Settings: change these to taste ------------------------------------
+  // Where the projects live: <root>/<group>/<project>.
+  readonly property string projectsRoot: Quickshell.env("HOME") + "/Projects"
+  // Scales the panel's text and spacing: 1 is the shell's own size.
+  readonly property real zoom: 1.3
+  readonly property int columnWidth: root.sp(390)
+  // Sizes are measured again when the last measurement is older than this.
+  readonly property int sizeMaxAgeSec: 900
+  // -------------------------------------------------------------------------
+
+  readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
+
+  // ---- data: the scanner's raw lines; set them with
+  //      `omarchy agent look plugin --set` to preview a state.
+  property string metaText: ""
+  property string sizeText: ""
+  property bool loaded: false
+  property real now: Date.now() / 1000
+  readonly property var groups: Model.parse(metaText + "\n" + sizeText)
+  readonly property var totals: Model.stats(groups, now)
+
+  // ---- view
+  property string filter: ""
+  property string flag: "all"
+  property string sort: "recent"
+  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now })
+  property int cursor: -1
+  property var pointed: null
+  readonly property var focused: pointed ? pointed
+    : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
+  readonly property bool busy: metaProc.running || sizesProc.running
+  property bool forceSizes: false
+
+  onShownChanged: {
+    pointed = null
+    if (cursor >= shown.flat.length) cursor = shown.flat.length - 1
+  }
+
+  // ---- colours
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color accent: Commons.Color.accent
+  readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  property var palette: ({})
+  function themed(name, fallback) { return palette[name] ? palette[name] : fallback }
+  readonly property color green: themed("green", accent)
+  readonly property color yellow: themed("yellow", Commons.Color.warning)
+  readonly property color blue: themed("blue", accent)
+  readonly property color magenta: themed("magenta", accent)
+  readonly property color orange: themed("orange", Commons.Color.warning)
+
+  FileView {
+    id: themeColors
+    path: Commons.Color.currentThemePath + "/colors.toml"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.palette = Model.parseThemeColors(text())
+    onLoadFailed: root.palette = ({})
+  }
+  Connections {
+    target: Commons.Color
+    function onAccentChanged() { themeColors.reload() }
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // ---------------------------------------------------------------- helpers
+
+  function sp(n) { return Style.space(n * root.zoom) }
+  function fs(px) { return Math.round(px * root.zoom) }
+
+  function fmt(n, decimals) { return Commons.I18n.formatNumber(n, decimals || 0) }
+
+  function heatColor(heat) {
+    return heat === "hot" ? green : heat === "warm" ? yellow : heat === "mild" ? blue : dim
+  }
+
+  readonly property var kindGlyphs: ({
+    dotnet: "\u{F0AAE}", rust: "\u{F1617}", go: "\u{F07D3}", terraform: "\u{F1062}", azure: "\u{F0805}",
+    python: "\u{F0320}", typescript: "\u{F06E6}", node: "\u{F0399}", ruby: "\u{F0D2D}", docker: "\u{F0868}",
+    notebook: "\u{F0EBF}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
+  })
+
+  function ageText(then) {
+    var a = Model.age(root.now, then)
+    if (a.unit === "now" || a.unit === "never") return strings.t("age." + a.unit)
+    return strings.t("age." + a.unit).arg(fmt(a.n))
+  }
+
+  function sizeLabel(kb) {
+    var s = Model.size(kb)
+    return s ? strings.t("size").arg(fmt(s.value, s.decimals)).arg(s.unit) : strings.t("size.unknown")
+  }
+
+  function dateText(then) {
+    if (!(then > 0)) return strings.t("age.never")
+    return new Date(then * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+  }
+
+  // ---------------------------------------------------------------- scanning
+
+  function scan(force) {
+    root.forceSizes = !!force
+    if (!root.loaded && root.metaText === "" && !cachedProc.running) cachedProc.running = true
+    if (!metaProc.running) metaProc.running = true
+  }
+
+  // The last results, so the panel has something to show at once.
+  Process {
+    id: cachedProc
+    command: [root.cli, "cached"]
+    stdout: StdioCollector { id: cachedOut; waitForEnd: true }
+    onExited: if (!root.loaded) root.metaText = cachedOut.text
+  }
+
+  Process {
+    id: metaProc
+    command: [root.cli, "meta", root.projectsRoot]
+    stdout: StdioCollector { id: metaOut; waitForEnd: true }
+    onExited: {
+      root.metaText = metaOut.text
+      root.loaded = true
+      root.now = Date.now() / 1000
+      if (!sizesProc.running) sizesProc.running = true
+    }
+  }
+
+  // Prints nothing when its cache is fresh enough.
+  Process {
+    id: sizesProc
+    command: [root.cli, "sizes", root.projectsRoot, root.forceSizes ? "0" : String(root.sizeMaxAgeSec)]
+    stdout: StdioCollector { id: sizesOut; waitForEnd: true }
+    onExited: {
+      if (sizesOut.text.trim() !== "") root.sizeText = sizesOut.text
+      root.forceSizes = false
+    }
+  }
+
+  onOpenedChanged: {
+    if (opened) {
+      root.now = Date.now() / 1000
+      root.cursor = -1
+      root.scan(false)
+      Qt.callLater(function() {
+        if (!panel.loadedContent) return
+        panel.loadedContent.field.text = ""
+        panel.loadedContent.forceActiveFocus()
+      })
+    } else {
+      root.pointed = null
+    }
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  // `project.path` comes from Model.parse: two validated segments under the
+  // root. Arguments go straight to the program, never through a shell.
+  function launch(project, how) {
+    if (!project) return
+    var dir = root.projectsRoot + "/" + project.path
+    if (how === "files") Quickshell.execDetached(["xdg-open", dir])
+    else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
+    else Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + dir])
+    root.close()
+  }
+
+  function activate(modifiers) {
+    var flat = root.shown.flat
+    var project = root.cursor >= 0 && root.cursor < flat.length ? flat[root.cursor]
+      : (flat.length > 0 && (root.filter !== "" || flat.length === 1) ? flat[0] : null)
+    root.launch(project, (modifiers & Qt.ControlModifier) ? "editor" : (modifiers & Qt.ShiftModifier) ? "files" : "terminal")
+  }
+
+  function move(delta) {
+    var n = root.shown.flat.length
+    if (n === 0) return
+    root.pointed = null
+    root.cursor = root.cursor < 0 ? (delta > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, root.cursor + delta))
+  }
+
+  // To the first project of the next or previous group that has any.
+  function jumpGroup(direction) {
+    var firsts = []
+    for (var i = 0; i < root.shown.groups.length; i++) {
+      if (root.shown.groups[i].first >= 0) firsts.push(root.shown.groups[i].first)
+    }
+    if (firsts.length === 0) return
+    var at = -1
+    for (var j = 0; j < firsts.length; j++) if (firsts[j] <= root.cursor) at = j
+    var next = root.cursor < 0 ? (direction > 0 ? 0 : firsts.length - 1)
+      : (at + direction + firsts.length) % firsts.length
+    root.pointed = null
+    root.cursor = firsts[next]
+  }
+
+  function reveal(item) {
+    if (panel.loadedContent) panel.loadedContent.reveal(item)
+  }
+
+  // `omarchy-shell herremig.projects toggle` opens it from a key binding.
+  ShellIpc {
+    target: root.ipcTarget
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function refresh(): string { root.scan(true); return "ok" }
+  }
+
+  // ---------------------------------------------------------------- bar icon
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: "\u{F0253}"
+    tooltipText: root.opened ? "" : strings.t("tooltip")
+    onPressed: function(mouseButton) { root.toggle() }
+  }
+
+  // ---------------------------------------------------------------- look
+
+  component PlainText: Text {
+    textFormat: Text.PlainText
+    color: root.foreground
+    font.family: root.fontFamily
+    font.pixelSize: root.fs(Style.font.body)
+  }
+
+  // A figure with its label; one with a `flag` narrows the list when clicked.
+  component StatTile: Rectangle {
+    id: tile
+    property string value: ""
+    property string label: ""
+    property color tint: root.foreground
+    property string flag: ""
+    readonly property bool selected: flag !== "" && root.flag === flag
+    Layout.fillWidth: true
+    Layout.preferredWidth: root.sp(120)
+    implicitHeight: root.sp(50)
+    radius: Style.cornerRadius
+    color: Qt.alpha(tint, selected ? 0.24 : tileMouse.containsMouse && flag !== "" ? 0.16 : 0.09)
+    border.width: Math.max(1, root.sp(1))
+    border.color: Qt.alpha(tint, selected ? 0.9 : 0.28)
+    Behavior on color { ColorAnimation { duration: Style.duration(140) } }
+
+    Column {
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: root.sp(12)
+      anchors.rightMargin: root.sp(12)
+      spacing: root.sp(1)
+      PlainText {
+        text: tile.value
+        color: tile.tint
+        font.pixelSize: root.fs(Style.font.title) + root.sp(4)
+        font.bold: true
+        width: parent.width
+        elide: Text.ElideRight
+      }
+      PlainText {
+        text: tile.label
+        color: root.dim
+        font.pixelSize: root.fs(Style.font.caption)
+        width: parent.width
+        elide: Text.ElideRight
+      }
+    }
+
+    MouseArea {
+      id: tileMouse
+      anchors.fill: parent
+      enabled: tile.flag !== ""
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: {
+        root.flag = tile.selected || tile.flag === "all" ? "all" : tile.flag
+        root.cursor = -1
+      }
+    }
+  }
+
+  component Pill: Rectangle {
+    id: pill
+    property string text: ""
+    property bool selected: false
+    signal clicked()
+    implicitWidth: pillText.implicitWidth + root.sp(20)
+    implicitHeight: root.sp(26)
+    radius: Style.cornerRadius
+    color: selected ? Qt.alpha(root.accent, 0.22) : pillMouse.containsMouse ? Style.hoverFill : "transparent"
+    border.width: Math.max(1, root.sp(1))
+    border.color: selected ? Qt.alpha(root.accent, 0.8) : Qt.alpha(root.foreground, 0.18)
+    PlainText {
+      id: pillText
+      anchors.centerIn: parent
+      text: pill.text
+      color: pill.selected ? root.accent : root.foreground
+      font.pixelSize: root.fs(Style.font.bodySmall)
+    }
+    MouseArea {
+      id: pillMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: pill.clicked()
+    }
+  }
+
+  component ProjectRow: Rectangle {
+    id: row
+    required property var modelData
+    readonly property var project: modelData
+    readonly property bool isCursor: root.cursor === project.flat
+    readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
+    readonly property bool sideBranch: project.git && project.branch !== "" && project.branch !== "main" && project.branch !== "master"
+
+    width: parent ? parent.width : 0
+    height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
+    radius: Style.cornerRadius
+    color: isCursor ? Qt.alpha(root.accent, 0.2) : rowMouse.containsMouse ? Style.hoverFill : "transparent"
+    onIsCursorChanged: if (isCursor) root.reveal(row)
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.leftMargin: root.sp(8)
+      anchors.rightMargin: root.sp(8)
+      anchors.bottomMargin: root.sp(3)
+      spacing: root.sp(7)
+
+      PlainText {
+        text: root.kindGlyphs[row.project.kind] || root.kindGlyphs.folder
+        color: row.tint
+        font.pixelSize: root.fs(Style.font.title)
+        horizontalAlignment: Text.AlignHCenter
+        Layout.preferredWidth: root.sp(18)
+      }
+      PlainText {
+        text: row.project.name
+        elide: Text.ElideRight
+        Layout.fillWidth: true
+        Layout.minimumWidth: root.sp(60)
+      }
+      PlainText {
+        visible: row.sideBranch
+        text: "\u{F062C} " + row.project.branch
+        color: root.dim
+        font.pixelSize: root.fs(Style.font.caption)
+        elide: Text.ElideRight
+        Layout.maximumWidth: root.sp(110)
+      }
+      PlainText {
+        visible: row.project.dirty > 0
+        text: "\u{F09DE}" + root.fmt(row.project.dirty)
+        color: root.yellow
+        font.pixelSize: root.fs(Style.font.bodySmall)
+      }
+      PlainText {
+        visible: row.project.ahead > 0
+        text: "\u{F005D}" + root.fmt(row.project.ahead)
+        color: root.blue
+        font.pixelSize: root.fs(Style.font.bodySmall)
+      }
+      PlainText {
+        visible: row.project.behind > 0
+        text: "\u{F0045}" + root.fmt(row.project.behind)
+        color: root.magenta
+        font.pixelSize: root.fs(Style.font.bodySmall)
+      }
+      PlainText {
+        text: root.ageText(row.project.activity)
+        color: row.tint
+        font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignRight
+        Layout.preferredWidth: root.sp(34)
+      }
+      PlainText {
+        text: root.sizeLabel(row.project.sizeKb)
+        color: root.dim
+        font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignRight
+        Layout.preferredWidth: root.sp(52)
+      }
+    }
+
+    // Disk use against the biggest project, on a log scale.
+    Rectangle {
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      anchors.leftMargin: root.sp(8)
+      anchors.bottomMargin: root.sp(2)
+      height: Math.max(1, root.sp(2))
+      radius: height / 2
+      width: (row.width - root.sp(16)) * Model.sizeFraction(row.project.sizeKb, root.shown.maxKb)
+      color: Qt.alpha(row.tint, 0.55)
+      Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+    }
+
+    MouseArea {
+      id: rowMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      onContainsMouseChanged: {
+        if (containsMouse) root.pointed = row.project
+        else if (root.pointed === row.project) root.pointed = null
+      }
+      onClicked: function(mouse) {
+        root.launch(row.project, mouse.button === Qt.RightButton ? "files"
+          : mouse.button === Qt.MiddleButton ? "editor" : "terminal")
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- panel
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: panel.loadedContent
+    contentWidth: panel.fittedContentWidth(panel.padding * 2 + Math.max(root.sp(720),
+      Math.max(1, root.shown.groups.length) * root.columnWidth
+      + Math.max(0, root.shown.groups.length - 1) * root.sp(18)))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
+
+    content: FocusScope {
+      id: body
+      anchors.fill: parent
+      property alias field: field
+      readonly property real gap: root.sp(12)
+      implicitHeight: head.implicitHeight + gap
+        + (root.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + root.sp(24))
+        + gap + footer.height
+
+      // Keep the keyboard's row in view.
+      function reveal(item) {
+        var p = item.mapToItem(groupsRow, 0, 0)
+        if (p.y < scroll.contentY) scroll.contentY = p.y
+        else if (p.y + item.height > scroll.contentY + scroll.height) scroll.contentY = p.y + item.height - scroll.height
+        if (p.x < scroll.contentX) scroll.contentX = p.x
+        else if (p.x + item.width > scroll.contentX + scroll.width) scroll.contentX = p.x + item.width - scroll.width
+      }
+
+      Column {
+        id: head
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: body.gap
+
+        RowLayout {
+          width: parent.width
+          spacing: root.sp(10)
+
+          StatTile {
+            value: root.fmt(root.totals.projects)
+            label: strings.tn("stat.projects", root.totals.projects)
+            tint: root.accent
+            flag: "all"
+          }
+          StatTile {
+            value: root.fmt(root.totals.week)
+            label: strings.t("stat.week")
+            tint: root.green
+            flag: "week"
+          }
+          StatTile {
+            value: root.fmt(root.totals.dirty)
+            label: strings.t("stat.dirty")
+            tint: root.yellow
+            flag: "dirty"
+          }
+          StatTile {
+            value: root.fmt(root.totals.unpushed)
+            label: strings.t("stat.unpushed")
+            tint: root.blue
+            flag: "unpushed"
+          }
+          StatTile {
+            value: root.totals.sized > 0 ? root.sizeLabel(root.totals.sizeKb) : strings.t("size.unknown")
+            label: strings.t("stat.size")
+            tint: root.orange
+          }
+        }
+
+        RowLayout {
+          width: parent.width
+          spacing: root.sp(8)
+
+          PlainText {
+            text: "\u{F0349}"
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.title)
+          }
+          TextField {
+            id: field
+            focus: true
+            Layout.fillWidth: true
+            placeholderText: strings.t("filter.placeholder")
+            maximumLength: 80
+            foreground: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fs(Style.font.body)
+            onTextChanged: {
+              root.filter = text
+              root.cursor = text !== "" ? 0 : -1
+              scroll.contentY = 0
+            }
+            Keys.priority: Keys.BeforeItem
+            Keys.onPressed: function(event) {
+              if (event.key === Qt.Key_Down) root.move(1)
+              else if (event.key === Qt.Key_Up) root.move(-1)
+              else if (event.key === Qt.Key_Tab) root.jumpGroup(1)
+              else if (event.key === Qt.Key_Backtab) root.jumpGroup(-1)
+              else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.activate(event.modifiers)
+              else if (event.key === Qt.Key_Escape) {
+                if (text !== "") text = ""
+                else if (root.flag !== "all") root.flag = "all"
+                else root.close()
+              } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
+              else return
+              event.accepted = true
+            }
+          }
+          Repeater {
+            model: Model.SORTS
+            delegate: Pill {
+              required property string modelData
+              text: strings.t("sort." + modelData)
+              selected: root.sort === modelData
+              onClicked: { root.sort = modelData; root.cursor = -1; field.forceActiveFocus() }
+            }
+          }
+          Pill {
+            id: refresh
+            implicitWidth: implicitHeight
+            onClicked: { root.scan(true); field.forceActiveFocus() }
+            PlainText {
+              anchors.centerIn: parent
+              text: "\u{F0450}"
+              color: root.busy ? root.accent : root.foreground
+              font.pixelSize: root.fs(Style.font.title)
+              RotationAnimation on rotation {
+                running: root.busy && root.opened && Style.duration(900) > 0
+                from: 0; to: 360; duration: 900; loops: Animation.Infinite
+                onRunningChanged: if (!running) refreshGlyphReset.restart()
+              }
+              Timer { id: refreshGlyphReset; interval: 0; onTriggered: parent.rotation = 0 }
+            }
+          }
+        }
+      }
+
+      PlainText {
+        id: message
+        visible: root.shown.groups.length === 0
+        anchors.top: head.bottom
+        anchors.topMargin: body.gap + root.sp(12)
+        anchors.horizontalCenter: parent.horizontalCenter
+        text: !root.loaded && root.groups.length === 0 ? strings.t("scanning")
+          : root.groups.length === 0 ? strings.t("empty") : strings.t("empty.filtered")
+        color: root.dim
+      }
+
+      // Scrolls both ways when the groups outgrow the screen.
+      Flickable {
+        id: scroll
+        visible: root.shown.groups.length > 0
+        anchors.top: head.bottom
+        anchors.topMargin: body.gap
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: footer.top
+        anchors.bottomMargin: body.gap
+        contentWidth: groupsRow.implicitWidth
+        contentHeight: groupsRow.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height || contentWidth > width
+
+        WheelScroll { flickable: scroll }
+
+        Row {
+          id: groupsRow
+          spacing: root.sp(18)
+
+          Repeater {
+            model: root.shown.groups
+
+            delegate: Column {
+              id: groupColumn
+              required property var modelData
+              width: Math.max(root.columnWidth,
+                (scroll.width - (root.shown.groups.length - 1) * groupsRow.spacing) / Math.max(1, root.shown.groups.length))
+              spacing: root.sp(1)
+
+              Item {
+                width: parent.width
+                height: groupName.implicitHeight + root.sp(10)
+
+                PlainText {
+                  id: groupName
+                  text: groupColumn.modelData.name
+                  color: root.accent
+                  font.pixelSize: root.fs(Style.font.subtitle)
+                  font.bold: true
+                  elide: Text.ElideRight
+                  anchors.left: parent.left
+                  anchors.leftMargin: root.sp(8)
+                  anchors.right: groupSummary.left
+                  anchors.rightMargin: root.sp(8)
+                }
+                PlainText {
+                  id: groupSummary
+                  readonly property int n: groupColumn.modelData.projects.length
+                  text: groupColumn.modelData.sizeKb > 0
+                    ? strings.tn("group.summary", n).arg(root.fmt(n)).arg(root.sizeLabel(groupColumn.modelData.sizeKb))
+                    : strings.tn("group.count", n).arg(root.fmt(n))
+                  color: root.dim
+                  font.pixelSize: root.fs(Style.font.caption)
+                  anchors.right: parent.right
+                  anchors.rightMargin: root.sp(8)
+                  anchors.baseline: groupName.baseline
+                }
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: root.sp(3)
+                  height: Math.max(1, root.sp(1))
+                  color: Qt.alpha(root.accent, 0.3)
+                }
+              }
+
+              PlainText {
+                visible: groupColumn.modelData.projects.length === 0
+                text: strings.t("group.empty")
+                color: root.dim
+                leftPadding: root.sp(8)
+                topPadding: root.sp(4)
+              }
+
+              Repeater {
+                model: groupColumn.modelData.projects
+                delegate: ProjectRow {}
+              }
+            }
+          }
+        }
+      }
+
+      // What the pointer or the keyboard is on; the keys when on nothing.
+      Item {
+        id: footer
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: root.sp(20)
+        clip: true
+
+        PlainText {
+          visible: !root.focused
+          anchors.verticalCenter: parent.verticalCenter
+          width: parent.width
+          text: strings.t("hint")
+          color: root.dim
+          font.pixelSize: root.fs(Style.font.caption)
+          elide: Text.ElideRight
+        }
+
+        Row {
+          visible: !!root.focused
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: root.sp(14)
+          readonly property var p: root.focused || ({})
+
+          PlainText {
+            text: parent.p.path || ""
+            font.pixelSize: root.fs(Style.font.bodySmall)
+            font.bold: true
+          }
+          PlainText {
+            text: strings.t("detail.worked").arg(root.dateText(parent.p.activity))
+            color: root.heatColor(Model.heat(root.now, parent.p.activity))
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            visible: !!parent.p.git && parent.p.branch !== ""
+            text: "\u{F062C} " + (parent.p.branch || "")
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            text: !parent.p.git ? strings.t("detail.noGit")
+              : parent.p.dirty > 0 ? strings.tn("detail.changes", parent.p.dirty).arg(root.fmt(parent.p.dirty))
+              : strings.t("detail.clean")
+            color: parent.p.dirty > 0 ? root.yellow : root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            visible: !!parent.p.git
+            text: parent.p.ahead > 0 ? strings.tn("detail.ahead", parent.p.ahead).arg(root.fmt(parent.p.ahead))
+              : parent.p.ahead < 0 ? strings.t("detail.noUpstream") : ""
+            color: parent.p.ahead > 0 ? root.blue : root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            visible: parent.p.behind > 0
+            text: strings.tn("detail.behind", parent.p.behind || 0).arg(root.fmt(parent.p.behind || 0))
+            color: root.magenta
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            text: root.sizeLabel(parent.p.sizeKb)
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            text: strings.t("hint.mouse")
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.caption)
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
+const M = new Function(src + "; return { parse, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
+
+const NOW = 1_800_000_000;
+const DAY = 86400;
+const P = (group, name, ago = 0, o = {}) => ["P", group, name, ago < 0 ? 0 : NOW - ago, o.git ?? 1, o.branch ?? "main",
+  o.dirty ?? 0, o.ahead ?? 0, o.behind ?? 0, o.kind ?? "node"].join("\t");
+const names = v => v.groups.map(g => g.name + ":" + g.projects.map(p => p.name).join(","));
+
+const sample = [
+  "G\twork", "G\tpersonal", "G\tempty",
+  P("work", "api", 2 * DAY, { dirty: 3 }),
+  P("work", "Web", 3600, { ahead: 2, branch: "feature/login" }),
+  P("work", "zeta", 90 * DAY, { git: 0, branch: "", ahead: -1, behind: -1, kind: "docs" }),
+  P("personal", "notes", 40 * DAY),
+  "S\twork/api\t2048", "S\twork/Web\t500", "S\tpersonal/notes\t10485760", "S\twork/api\t4096", "S\tnope/x\t5",
+].join("\n");
+
+test("parses groups, projects and sizes; a later size wins", () => {
+  const g = M.parse(sample);
+  assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
+  const api = g[2].projects.find(p => p.name === "api");
+  assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", sizeKb: 4096 });
+  assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
+});
+
+test("most recently worked on comes first in each group", () => {
+  const v = M.view(M.parse(sample), { now: NOW });
+  assert.deepEqual(names(v), ["empty:", "personal:notes", "work:Web,api,zeta"]);
+  assert.deepEqual(v.flat.map(p => p.path), ["personal/notes", "work/Web", "work/api", "work/zeta"]);
+  assert.equal(v.groups[2].first, 1);
+  assert.equal(v.groups[2].sizeKb, 4596);
+  assert.equal(v.groups[2].latest, NOW - 3600);
+  assert.equal(v.maxKb, 10485760);
+});
+
+test("sorts by name and by size", () => {
+  const g = M.parse(sample);
+  assert.deepEqual(names(M.view(g, { sort: "name" }))[2], "work:api,Web,zeta");
+  assert.deepEqual(names(M.view(g, { sort: "size" }))[2], "work:api,Web,zeta");
+});
+
+test("filter matches every word against group, name, branch and kind", () => {
+  const g = M.parse(sample);
+  assert.deepEqual(names(M.view(g, { filter: "WEB" })), ["work:Web"]);
+  assert.deepEqual(names(M.view(g, { filter: "work  ap" })), ["work:api"]);
+  assert.deepEqual(names(M.view(g, { filter: "login" })), ["work:Web"]);
+  assert.deepEqual(names(M.view(g, { filter: "docs" })), ["work:zeta"]);
+  assert.deepEqual(names(M.view(g, { filter: "nothing-here" })), []);
+});
+
+test("flags narrow to this week, uncommitted and unpushed", () => {
+  const g = M.parse(sample);
+  assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:Web,api"]);
+  assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["work:api"]);
+  assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["work:Web"]);
+  assert.deepEqual(M.stats(g, NOW), { projects: 4, week: 2, dirty: 1, unpushed: 1, sizeKb: 10490356, sized: 3 });
+});
+
+test("ages and heat", () => {
+  const a = s => { const r = M.age(NOW, NOW - s); return r.n + r.unit; };
+  assert.deepEqual([30, 90, 7200, 3 * DAY, 20 * DAY, 100 * DAY, 800 * DAY].map(a), ["0now", "1m", "2h", "3d", "2w", "3mo", "2y"]);
+  assert.equal(M.age(NOW, 0).unit, "never");
+  assert.equal(M.age(NOW, NOW + 500).unit, "now");
+  assert.deepEqual([3600, 2 * DAY, 20 * DAY, 60 * DAY].map(s => M.heat(NOW, NOW - s)), ["hot", "warm", "mild", "cold"]);
+  assert.equal(M.heat(NOW, 0), "cold");
+});
+
+test("sizes", () => {
+  assert.deepEqual(M.size(512), { value: 512, decimals: 0, unit: "KB" });
+  assert.deepEqual(M.size(1536), { value: 1.5, decimals: 1, unit: "MB" });
+  assert.equal(M.size(164326676).unit, "GB");
+  assert.equal(M.size(-1), null);
+  assert.equal(M.sizeFraction(0, 100), 0);
+  assert.equal(M.sizeFraction(100, 100), 1);
+  assert.ok(M.sizeFraction(2048, 100 * 1024 * 1024) > 0.3);
+});
+
+test("drops hidden, malformed and control-character lines", () => {
+  const g = M.parse(["G\t.git", P("work", ".cache"), "P\twork\tshort", P("work", "a/b"), P("work", "ok"),
+    "P\twork\tbad\x07name\t1\t1\tmain\t0\t0\t0\tnode", "garbage"].join("\n"));
+  assert.deepEqual(names(M.view(g, {})), ["work:ok"]);
+});
+
+test("untrusted fields are bounded and stay plain data", () => {
+  const markup = '<img src=x onerror=1>';
+  const line = ["P", "work", markup, "notanumber", "1", "b\x1b[31m" + "x".repeat(200), "-5", "abc", "99999999999999999999", "evil"].join("\t");
+  const p = M.parse(line)[0].projects[0];
+  assert.equal(p.name, markup);
+  assert.equal(p.activity, 0);
+  assert.equal(p.branch.length, 80);
+  assert.ok(!/[\x00-\x1f]/.test(p.branch));
+  assert.equal(p.dirty, 0);
+  assert.equal(p.ahead, -1);
+  assert.equal(p.behind, -1);
+  assert.equal(p.kind, "folder");
+});
+
+test("names like __proto__ are ordinary groups; duplicates and floods are bounded", () => {
+  assert.deepEqual(M.parse([P("__proto__", "x"), P("constructor", "y"), P("constructor", "y")].join("\n")).map(g => g.name + g.projects.length),
+    ["__proto__1", "constructor1"]);
+  const many = Array.from({ length: M.MAX_PROJECTS + 50 }, (_, i) => P("g", "p" + i)).join("\n");
+  assert.equal(M.stats(M.parse(many), NOW).projects, M.MAX_PROJECTS);
+  assert.equal(M.validName("x".repeat(121)), false);
+});
+
+test("theme colours: only known names with hex values", () => {
+  assert.deepEqual(M.parseThemeColors('green = "#a6e3a1"\nevil = "#000000"\nred = "url(x)"\n'), { green: "#a6e3a1" });
+});

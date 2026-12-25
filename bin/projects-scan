@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Reads the projects under a root laid out as <root>/<group>/<project>.
+#
+#   projects-scan meta <root>            groups, projects, activity and git state
+#   projects-scan sizes <root> [max-age] disk use; silent when the cache is
+#                                        younger than max-age seconds
+#   projects-scan cached                 the last meta and sizes results, at once
+#
+# Output is tab-separated lines:
+#   G <group>
+#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind>
+#   S <group>/<project> <kilobytes>
+# ahead and behind are -1 when the branch has no upstream. Nothing here
+# changes a project: git runs without optional locks.
+set -u
+export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+
+self=$(readlink -f "$0")
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herremig.projects"
+meta_cache="$cache_dir/meta.tsv"
+sizes_cache="$cache_dir/sizes.tsv"
+
+# Folders that hold dependencies or caches, not work: skipped when looking
+# for the newest file.
+skip=(-name .git -o -name node_modules -o -name .venv -o -name venv -o -name __pycache__
+  -o -name .cache -o -name .terraform -o -name target -o -name .next)
+
+# Tabs and newlines would break the line format; such folders are left out.
+clean() { [[ $1 != *$'\t'* && $1 != *$'\n'* ]]; }
+
+groups() {
+  find -L "$1" -mindepth 1 -maxdepth 1 -name '.*' -prune -o -type d -printf '%P\0' 2>/dev/null
+}
+
+projects() {
+  local g p
+  while IFS= read -r -d '' g; do
+    while IFS= read -r -d '' p; do printf '%s/%s\0' "$g" "$p"; done < <(groups "$1/$g")
+  done < <(groups "$1")
+}
+
+kind_of() {
+  local dir=$1
+  has() { compgen -G "$dir/$1" >/dev/null 2>&1; }
+  if has '*.sln' || has '*.csproj' || has '*/*.csproj'; then echo dotnet
+  elif has 'Cargo.toml'; then echo rust
+  elif has 'go.mod'; then echo go
+  elif has '*.tf' || has '*/*.tf'; then echo terraform
+  elif has '*.bicep' || has 'host.json' || has 'azure-pipelines.yml'; then echo azure
+  elif has 'pyproject.toml' || has 'requirements.txt' || has '*.py' || has '*/pyproject.toml'; then echo python
+  elif has 'tsconfig.json'; then echo typescript
+  elif has 'package.json' || has '*/package.json'; then echo node
+  elif has 'Gemfile'; then echo ruby
+  elif has 'Dockerfile' || has 'docker-compose*.y*ml' || has 'compose.y*ml'; then echo docker
+  elif has '*.ipynb'; then echo notebook
+  elif has 'index.html'; then echo web
+  elif has '*.sh'; then echo shell
+  elif has '*.md' || has '*.docx' || has '*.pdf' || has '*.txt'; then echo docs
+  else echo folder
+  fi
+}
+
+one() {
+  local root=$1 rel=$2 dir="$1/$2"
+  local group=${rel%%/*} name=${rel#*/}
+  clean "$rel" || return 0
+
+  local activity
+  activity=$(find "$dir" \( "${skip[@]}" \) -prune -o -type f -printf '%T@\n' 2>/dev/null |
+    awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }')
+  [[ $activity -gt 0 ]] || activity=$(stat -c %Y "$dir" 2>/dev/null || echo 0)
+
+  local git=0 branch="" dirty=0 ahead=-1 behind=-1
+  if [[ -e $dir/.git ]] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+    git=1
+    branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
+    clean "$branch" || branch=""
+    dirty=$(timeout 20 git -C "$dir" status --porcelain 2>/dev/null | wc -l)
+    local committed counts
+    committed=$(git -C "$dir" log -1 --format=%ct 2>/dev/null)
+    [[ $committed =~ ^[0-9]+$ && $committed -gt $activity ]] && activity=$committed
+    if counts=$(git -C "$dir" rev-list --left-right --count '@{upstream}...HEAD' 2>/dev/null); then
+      read -r behind ahead <<<"$counts"
+    fi
+  fi
+
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")"
+}
+
+size() {
+  local rel=$2 kb
+  clean "$rel" || return 0
+  kb=$(du -sk "$1/$2" 2>/dev/null | cut -f1)
+  [[ $kb =~ ^[0-9]+$ ]] && printf 'S\t%s\t%s\n' "$rel" "$kb"
+}
+
+meta() {
+  local root=$1 tmp
+  mkdir -p "$cache_dir"
+  tmp=$(mktemp "$cache_dir/meta.XXXXXX")
+  {
+    while IFS= read -r -d '' g; do clean "$g" && printf 'G\t%s\n' "$g"; done < <(groups "$root")
+    projects "$root" | xargs -0 -r -P 8 -n 1 "$self" one "$root"
+  } | tee "$tmp"
+  mv -f "$tmp" "$meta_cache"
+  [[ -r $sizes_cache ]] && cat "$sizes_cache"
+  return 0
+}
+
+sizes() {
+  local root=$1 max_age=${2:-0} tmp
+  [[ $max_age =~ ^[0-9]+$ ]] || max_age=0
+  if [[ -r $sizes_cache ]] && (( $(date +%s) - $(stat -c %Y "$sizes_cache") < max_age )); then
+    return 0
+  fi
+  mkdir -p "$cache_dir"
+  tmp=$(mktemp "$cache_dir/sizes.XXXXXX")
+  projects "$root" | xargs -0 -r -P 4 -n 1 "$self" size "$root" | tee "$tmp"
+  mv -f "$tmp" "$sizes_cache"
+}
+
+case ${1:-} in
+meta) [[ -d ${2:-} ]] && meta "$2" ;;
+sizes) [[ -d ${2:-} ]] && sizes "$2" "${3:-0}" ;;
+cached) cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
+one) one "$2" "$3" ;;
+size) size "$2" "$3" ;;
+*) echo "usage: projects-scan meta <root> | sizes <root> [max-age] | cached" >&2; exit 2 ;;
+esac
+exit 0
