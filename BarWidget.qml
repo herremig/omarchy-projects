@@ -48,7 +48,7 @@ Panel {
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
-  readonly property int columnWidth: root.sp(390)
+  readonly property int columnWidth: root.sp(530)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
   // -------------------------------------------------------------------------
@@ -551,7 +551,7 @@ Panel {
     readonly property bool isCursor: root.cursor === project.flat
     readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
     readonly property bool movable: root.canDrag && Model.movable(project.path)
-    readonly property bool sideBranch: project.git && project.branch !== "" && project.branch !== "main" && project.branch !== "master"
+    readonly property bool sideBranch: Model.sideBranch(project)
 
     width: parent ? parent.width : 0
     height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
@@ -580,15 +580,19 @@ Panel {
         text: row.project.name
         elide: Text.ElideRight
         Layout.fillWidth: true
-        Layout.minimumWidth: root.sp(60)
+        Layout.minimumWidth: root.sp(150)
       }
+      // Every detail below keeps a fixed column, shown or empty, as long as
+      // some project in view has it: the rows line up down the panel.
+
       // Opens the project's README.md in the default markdown program.
       Item {
-        visible: !root.remote && row.project.readme !== ""
+        visible: !root.remote && root.shown.cols.readme
         Layout.preferredWidth: root.sp(22)
         Layout.fillHeight: true
         PlainText {
           anchors.centerIn: parent
+          visible: row.project.readme !== ""
           text: "\u{F0F5B}"
           color: readmeMouse.containsMouse ? root.accent : root.dim
           font.pixelSize: root.fs(Style.font.title)
@@ -604,6 +608,8 @@ Panel {
         MouseArea {
           id: readmeMouse
           anchors.fill: parent
+          enabled: row.project.readme !== ""
+          visible: enabled
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onContainsMouseChanged: if (containsMouse) root.pointed = row.project
@@ -611,37 +617,44 @@ Panel {
         }
       }
       PlainText {
-        visible: row.sideBranch
-        text: "\u{F062C} " + row.project.branch
+        visible: root.shown.cols.branch
+        text: row.sideBranch ? "\u{F062C} " + row.project.branch : ""
         color: root.dim
         font.pixelSize: root.fs(Style.font.caption)
         elide: Text.ElideRight
-        Layout.maximumWidth: root.sp(110)
+        Layout.preferredWidth: root.sp(84)
+        Layout.maximumWidth: root.sp(84)
       }
       PlainText {
-        visible: row.project.dirty > 0
-        text: "\u{F09DE}" + root.fmt(row.project.dirty)
+        visible: root.shown.cols.dirty
+        text: row.project.dirty > 0 ? "\u{F09DE}" + root.fmt(row.project.dirty) : ""
         color: root.yellow
         font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignRight
+        Layout.preferredWidth: root.sp(36)
       }
       PlainText {
-        visible: row.project.ahead > 0
-        text: "\u{F005D}" + root.fmt(row.project.ahead)
+        visible: root.shown.cols.ahead
+        text: row.project.ahead > 0 ? "\u{F005D}" + root.fmt(row.project.ahead) : ""
         color: root.blue
         font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignRight
+        Layout.preferredWidth: root.sp(26)
       }
       PlainText {
-        visible: row.project.behind > 0
-        text: "\u{F0045}" + root.fmt(row.project.behind)
+        visible: root.shown.cols.behind
+        text: row.project.behind > 0 ? "\u{F0045}" + root.fmt(row.project.behind) : ""
         color: root.magenta
         font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignRight
+        Layout.preferredWidth: root.sp(26)
       }
       PlainText {
         text: root.ageText(row.project.activity)
         color: row.tint
         font.pixelSize: root.fs(Style.font.bodySmall)
         horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(34)
+        Layout.preferredWidth: root.sp(32)
       }
       PlainText {
         text: root.sizeLabel(row.project.sizeKb)

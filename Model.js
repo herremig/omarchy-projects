@@ -182,6 +182,11 @@ function matchesFilter(p, words) {
   return true
 }
 
+// A branch worth showing: not the usual main one.
+function sideBranch(p) {
+  return !!p.git && p.branch !== "" && p.branch !== "main" && p.branch !== "master"
+}
+
 function sorter(sort) {
   if (sort === "name") return byName
   if (sort === "size") return function(a, b) { return b.sizeKb - a.sizeKb || byName(a, b) }
@@ -198,7 +203,9 @@ function view(groups, opts) {
   var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "recent"
   var now = Number(opts.now) || 0
   var narrowed = words.length > 0 || flag !== "all"
-  var out = { groups: [], flat: [], maxKb: 0 }
+  // cols: which optional details any shown project has, so the panel keeps
+  // a column for each of those and every row lines up.
+  var out = { groups: [], flat: [], maxKb: 0, cols: { readme: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
@@ -210,6 +217,11 @@ function view(groups, opts) {
       var copy = {}
       for (var k in p) copy[k] = p[k]
       kept.push(copy)
+      if (p.readme) out.cols.readme = true
+      if (sideBranch(p)) out.cols.branch = true
+      if (p.dirty > 0) out.cols.dirty = true
+      if (p.ahead > 0) out.cols.ahead = true
+      if (p.behind > 0) out.cols.behind = true
       if (p.sizeKb > 0) sizeKb += p.sizeKb
       if (p.activity > latest) latest = p.activity
     }

@@ -182,3 +182,11 @@ test("readme: only a README.md file name is kept", () => {
   for (const bad of ["../../etc/passwd", "README.md/../x", "run.sh", "README.md extra", ""]) assert.equal(r(bad), "", bad);
   assert.equal(M.parse(P("work", "old"))[0].projects[0].readme, "");
 });
+
+test("columns are kept only for details some shown project has", () => {
+  const g = M.parse(sample);
+  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, branch: true, dirty: true, ahead: true, behind: false });
+  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, branch: false, dirty: false, ahead: false, behind: false });
+  assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
+  assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
+});
