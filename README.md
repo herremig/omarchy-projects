@@ -56,11 +56,28 @@ omarchy bar set herremig.projects root ~/code     # projects folder; empty for ~
 omarchy bar set herremig.projects zoom 1.3 --json # panel size; 1 is the shell's own text size
 ```
 
+## Other machines
+
+The panel can also list the projects on your other machines, over SSH:
+
+```bash
+omarchy bar set herremig.projects machines '["laptop", "macbook"]' --json
+omarchy bar set herremig.projects remoteRoot '~/Projects'   # the folder over there; this is the default
+```
+
+Each name is a host `ssh` can reach without asking for a password (a key, and an entry in `~/.ssh/config` if the name needs one). A row of machine buttons then appears at the top of the panel; `Ctrl+Tab` steps through them.
+
+- A machine is scanned only when you select it or rescan. Nothing is installed or written on it: the scanner is piped to `bash` over SSH, and works with the tools on Linux and macOS.
+- When a machine can't be reached, the panel shows the projects from the last scan that worked and says how old that is.
+- Clicking a remote project opens a terminal with an SSH session in its folder. The file manager and editor actions are for this machine only.
+- A `<project>.moved-to-<machine>` file beside your projects is shown as a note that the project moved; click it to jump to that machine.
+
 ## From the keyboard or a script
 
 ```bash
 omarchy-shell herremig.projects toggle     # open or close the panel
 omarchy-shell herremig.projects find api   # open it with the filter filled in
+omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
 omarchy-shell herremig.projects refresh    # rescan projects and sizes
 ```
 
@@ -68,7 +85,7 @@ Bind the first to a key in `~/.config/hypr/bindings.conf` to summon it without t
 
 ## Privacy
 
-Nothing leaves your machine. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It runs only while the panel is open, and keeps its last results in `~/.cache/herremig.projects/`.
+Nothing leaves your machines. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It connects only to the machines you list, over your own SSH. It runs only while the panel is open, and keeps its last results in `~/.cache/herremig.projects/`.
 
 ## Uninstall
 

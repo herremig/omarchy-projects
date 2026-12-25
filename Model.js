@@ -8,6 +8,7 @@ var MAX_GROUPS = 40
 var MAX_PROJECTS = 400
 var MAX_NAME = 120
 var MAX_INPUT = 1 << 20
+var MAX_MACHINES = 8
 
 var KINDS = ["dotnet", "rust", "go", "terraform", "azure", "python", "typescript", "node", "ruby",
   "docker", "notebook", "web", "shell", "docs", "folder"]
@@ -41,8 +42,9 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, sizeKb }] }] with groups in name order. sizeKb is -1
-// until an S line gives it; a later S line for the same project wins.
+// ahead, behind, kind, sizeKb }], moved: [{ name, to }] }] with groups in
+// name order. sizeKb is -1 until an S line gives it; a later S line for the
+// same project wins. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
   var byGroup = {}
@@ -54,7 +56,7 @@ function parse(output) {
     var key = "g:" + name
     if (!byGroup[key]) {
       if (groups.length >= MAX_GROUPS) return null
-      byGroup[key] = { name: name, projects: [] }
+      byGroup[key] = { name: name, projects: [], moved: [] }
       groups.push(byGroup[key])
     }
     return byGroup[key]
@@ -85,6 +87,10 @@ function parse(output) {
       byPath["p:" + path] = p
       g.projects.push(p)
       total++
+    } else if (f[0] === "M" && f.length === 4) {
+      if (!validName(f[1]) || !validName(f[2]) || !validHost(f[3])) continue
+      var mg = group(f[1])
+      if (mg && mg.moved.length < MAX_PROJECTS) mg.moved.push({ name: f[2], to: f[3] })
     } else if (f[0] === "S" && f.length === 3) {
       sizes.push(f)
     }
@@ -95,7 +101,49 @@ function parse(output) {
   }
 
   groups.sort(byName)
+  for (var m = 0; m < groups.length; m++) groups[m].moved.sort(byName)
   return groups
+}
+
+// When the scan was made, and whether its host could not be reached (what
+// was parsed is then the last scan that worked).
+function info(output) {
+  var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
+  var out = { scannedAt: 0, offline: false }
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i] === "X") out.offline = true
+    else if (lines[i].indexOf("T\t") === 0) out.scannedAt = count(lines[i].slice(2), 0)
+  }
+  return out
+}
+
+// A host name fit for ssh's command line: nothing that reads as an option.
+function validHost(host) {
+  return typeof host === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/.test(host)
+}
+
+// The `machines` setting as a list of valid, distinct host names.
+function machines(value) {
+  var out = []
+  if (typeof value === "string") value = value.split(/[\s,]+/)
+  if (!Array.isArray(value)) return out
+  for (var i = 0; i < value.length && out.length < MAX_MACHINES; i++) {
+    var h = String(value[i] || "").trim()
+    if (validHost(h) && out.indexOf(h) === -1) out.push(h)
+  }
+  return out
+}
+
+function shellQuote(text) {
+  return "'" + String(text).replace(/'/g, "'\\''") + "'"
+}
+
+// The command an SSH session runs to land in a project: cd there, then the
+// login shell. A root starting with ~/ is the home folder over there.
+function remoteCommand(root, path) {
+  var r = String(root || "")
+  var dir = r === "~" ? '"$HOME"' : r.indexOf("~/") === 0 ? '"$HOME"/' + shellQuote(r.slice(2)) : shellQuote(r)
+  return "cd " + dir + "/" + shellQuote(path) + ' && exec "${SHELL:-sh}" -l'
 }
 
 // Totals over every project, whatever is filtered.
@@ -160,13 +208,19 @@ function view(groups, opts) {
       if (p.sizeKb > 0) sizeKb += p.sizeKb
       if (p.activity > latest) latest = p.activity
     }
-    if (kept.length === 0 && narrowed) continue
+    var moved = []
+    var notes = groups[i].moved || []
+    for (var q = 0; q < notes.length; q++) {
+      if (flag === "all" && matchesFilter({ path: groups[i].name + "/" + notes[q].name, branch: notes[q].to, kind: "" }, words))
+        moved.push(notes[q])
+    }
+    if (kept.length === 0 && moved.length === 0 && narrowed) continue
     kept.sort(sorter(sort))
     for (var n = 0; n < kept.length; n++) {
       kept[n].flat = out.flat.length
       out.flat.push(kept[n])
     }
-    out.groups.push({ name: groups[i].name, projects: kept, sizeKb: sizeKb, latest: latest, first: kept.length ? kept[0].flat : -1 })
+    out.groups.push({ name: groups[i].name, projects: kept, moved: moved, sizeKb: sizeKb, latest: latest, first: kept.length ? kept[0].flat : -1 })
   }
   return out
 }

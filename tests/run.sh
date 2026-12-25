@@ -28,4 +28,12 @@ grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 600) ]]
 [[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root" | grep -c '^[GPS]') -ge 5 ]]
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/other") ]]
+touch "$tmp/root/work/old.moved-to-laptop"
+grep -q $'^M\twork\told\tlaptop$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+# The remote side of a scan, as SSH would run it: this file on bash's stdin.
+remote=$(cd "$tmp" && HOME="$tmp/root/.." bash -s -- remote-meta "$tmp/root" < "$here/bin/projects-scan")
+grep -q $'^P\twork\tapi\t' <<<"$remote"
+[[ $(tail -n 1 <<<"$remote") == T$'\t'* ]]
+# A host that reads as an ssh option is refused.
+! "$here/bin/projects-scan" meta "$tmp/root" '-oProxyCommand=true' 2>/dev/null
 echo "all tests passed"

@@ -33,6 +33,14 @@ Panel {
     r = r.replace(/\/+$/, "")
     return r.charAt(0) === "/" && r.length <= 1024 ? r : home + "/Projects"
   }
+  // machines: other machines to list over SSH, as host names ssh can reach
+  // without a password, e.g. ["laptop", "macbook"]. None by default.
+  readonly property var machineList: Model.machines(setting("machines", []))
+  // remoteRoot: the projects folder on those machines; ~/ is the home there.
+  readonly property string remoteRoot: {
+    var r = String(setting("remoteRoot", "~/Projects") || "").trim().replace(/\/+$/, "")
+    return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 ? r : "~/Projects"
+  }
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
   readonly property int columnWidth: root.sp(390)
@@ -42,12 +50,43 @@ Panel {
 
   readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
 
-  // ---- data: the scanner's raw lines; set them with
-  //      `omarchy agent look plugin --set` to preview a state.
-  property string metaText: ""
-  property string sizeText: ""
-  property bool loaded: false
+  // ---- data: the scanner's raw lines, kept per machine and root.
+  // The machine shown: "" is this one, otherwise one of machineList.
+  property string machine: ""
+  readonly property bool remote: machine !== ""
+  readonly property string scanRoot: remote ? remoteRoot : projectsRoot
+  readonly property string storeKey: machine + "\t" + scanRoot
+  property var store: ({})
+  readonly property var current: store[storeKey] || ({ meta: "", size: "", loaded: false })
+  readonly property string metaText: current.meta
+  readonly property string sizeText: current.size
+  readonly property bool loaded: current.loaded
+  readonly property var scanInfo: Model.info(metaText)
   property real now: Date.now() / 1000
+  property string localName: ""
+
+  function put(key, patch) {
+    var next = ({})
+    for (var k in store) next[k] = store[k]
+    var entry = next[key] || ({ meta: "", size: "", loaded: false })
+    next[key] = {
+      meta: patch.meta !== undefined ? patch.meta : entry.meta,
+      size: patch.size !== undefined ? patch.size : entry.size,
+      loaded: patch.loaded !== undefined ? patch.loaded : entry.loaded
+    }
+    store = next
+  }
+
+  onMachineListChanged: if (machine !== "" && machineList.indexOf(machine) === -1) machine = ""
+
+  FileView {
+    path: "/etc/hostname"
+    printErrors: false
+    onLoaded: {
+      var name = String(text()).trim().slice(0, 64)
+      root.localName = Model.validHost(name) ? name : ""
+    }
+  }
   readonly property var groups: Model.parse(metaText + "\n" + sizeText)
   readonly property var totals: Model.stats(groups, now)
 
@@ -63,11 +102,8 @@ Panel {
   readonly property bool busy: metaProc.running || sizesProc.running
   property bool forceSizes: false
 
-  // Another root is another set of projects: start from nothing.
-  onProjectsRootChanged: {
-    metaText = ""
-    sizeText = ""
-    loaded = false
+  // Another machine or root is another set of projects.
+  onStoreKeyChanged: {
     cursor = -1
     if (opened) scan(false)
   }
@@ -144,40 +180,70 @@ Panel {
 
   // ---------------------------------------------------------------- scanning
 
+  // What the running scan is for; the machine can change while it runs.
+  property string procHost: ""
+  property string procRoot: ""
+  property string procKey: ""
+  property bool forceNext: false
+  property bool again: false
+
   function scan(force) {
-    root.forceSizes = !!force
-    if (!root.loaded && root.metaText === "" && !cachedProc.running) cachedProc.running = true
-    if (!metaProc.running) metaProc.running = true
+    if (force) root.forceNext = true
+    if (metaProc.running || sizesProc.running) {
+      root.again = root.again || !!force || root.procKey !== root.storeKey
+      return
+    }
+    root.again = false
+    root.procHost = root.machine
+    root.procRoot = root.scanRoot
+    root.procKey = root.storeKey
+    root.forceSizes = root.forceNext
+    root.forceNext = false
+    if (!root.current.loaded && root.current.meta === "" && !cachedProc.running) cachedProc.running = true
+    metaProc.running = true
+  }
+
+  function scanDone() {
+    root.forceSizes = false
+    if (root.again || root.procKey !== root.storeKey) {
+      root.again = false
+      if (root.opened) root.scan(false)
+    }
   }
 
   // The last results, so the panel has something to show at once.
   Process {
     id: cachedProc
-    command: [root.cli, "cached", root.projectsRoot]
+    command: [root.cli, "cached", root.procRoot, root.procHost]
     stdout: StdioCollector { id: cachedOut; waitForEnd: true }
-    onExited: if (!root.loaded) root.metaText = cachedOut.text
+    onExited: {
+      var entry = root.store[root.procKey]
+      if (!entry || !entry.loaded) root.put(root.procKey, { meta: cachedOut.text })
+    }
   }
 
+  // For another machine this goes over SSH; when it can't be reached the
+  // scanner answers with its last results and an X line.
   Process {
     id: metaProc
-    command: [root.cli, "meta", root.projectsRoot]
+    command: [root.cli, "meta", root.procRoot, root.procHost]
     stdout: StdioCollector { id: metaOut; waitForEnd: true }
     onExited: {
-      root.metaText = metaOut.text
-      root.loaded = true
+      root.put(root.procKey, { meta: metaOut.text, loaded: true })
       root.now = Date.now() / 1000
-      if (!sizesProc.running) sizesProc.running = true
+      if (Model.info(metaOut.text).offline) root.scanDone()
+      else sizesProc.running = true
     }
   }
 
   // Prints nothing when its cache is fresh enough.
   Process {
     id: sizesProc
-    command: [root.cli, "sizes", root.projectsRoot, root.forceSizes ? "0" : String(root.sizeMaxAgeSec)]
+    command: [root.cli, "sizes", root.procRoot, root.forceSizes ? "0" : String(root.sizeMaxAgeSec), root.procHost]
     stdout: StdioCollector { id: sizesOut; waitForEnd: true }
     onExited: {
-      if (sizesOut.text.trim() !== "") root.sizeText = sizesOut.text
-      root.forceSizes = false
+      if (sizesOut.text.trim() !== "") root.put(root.procKey, { size: sizesOut.text })
+      root.scanDone()
     }
   }
 
@@ -203,6 +269,14 @@ Panel {
   // root. Arguments go straight to the program, never through a shell.
   function launch(project, how) {
     if (!project) return
+    if (root.remote) {
+      // Only a terminal reaches another machine: an SSH session in the folder.
+      if (how !== "terminal" || !Model.validHost(root.machine)) return
+      Quickshell.execDetached(["omarchy-launch-terminal", "--", "ssh", "-t", root.machine,
+        Model.remoteCommand(root.remoteRoot, project.path)])
+      root.close()
+      return
+    }
     var dir = root.projectsRoot + "/" + project.path
     if (how === "files") Quickshell.execDetached(["xdg-open", dir])
     else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
@@ -239,6 +313,22 @@ Panel {
     root.cursor = firsts[next]
   }
 
+  function cycleMachine(direction) {
+    var all = [""].concat(root.machineList)
+    if (all.length < 2) return
+    root.machine = all[(all.indexOf(root.machine) + direction + all.length) % all.length]
+  }
+
+  // A moved note points at the machine the project went to: show it there.
+  function follow(note) {
+    if (root.machineList.indexOf(note.to) === -1) return
+    root.machine = note.to
+    if (panel.loadedContent) panel.loadedContent.field.text = note.name
+  }
+
+  readonly property string shownRoot: remote ? machine + ":" + remoteRoot
+    : projectsRoot.indexOf(Quickshell.env("HOME") + "/") === 0 ? "~" + projectsRoot.slice(Quickshell.env("HOME").length) : projectsRoot
+
   property string pendingFilter: ""
   function applyPendingFilter() {
     if (!panel.loadedContent || root.pendingFilter === "") return
@@ -257,6 +347,14 @@ Panel {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function refresh(): string { root.scan(true); return "ok" }
+    // Open on another machine's projects: `omarchy-shell herremig.projects machine macbook`;
+    // an empty name is this machine.
+    function machine(name: string): string {
+      if (name !== "" && root.machineList.indexOf(name) === -1) return "no such machine"
+      root.machine = name
+      root.open()
+      return "ok"
+    }
     // Open with the filter filled in: `omarchy-shell herremig.projects find api`.
     function find(text: string): void {
       root.open()
@@ -512,6 +610,40 @@ Panel {
         spacing: body.gap
 
         RowLayout {
+          visible: root.machineList.length > 0
+          width: parent.width
+          spacing: root.sp(8)
+
+          Pill {
+            text: root.localName !== "" ? root.localName : strings.t("machine.local")
+            selected: root.machine === ""
+            onClicked: { root.machine = ""; field.forceActiveFocus() }
+          }
+          Repeater {
+            model: root.machineList
+            delegate: Pill {
+              required property string modelData
+              text: modelData
+              selected: root.machine === modelData
+              onClicked: { root.machine = modelData; field.forceActiveFocus() }
+            }
+          }
+          PlainText {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            font.pixelSize: root.fs(Style.font.bodySmall)
+            color: root.scanInfo.offline ? root.orange : root.dim
+            text: !root.remote ? ""
+              : root.scanInfo.offline && root.scanInfo.scannedAt > 0
+                ? strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt))
+              : root.scanInfo.offline ? strings.t("remote.unreachable").arg(root.machine)
+              : !root.loaded ? strings.t("remote.connecting").arg(root.machine)
+              : strings.t("remote.live").arg(root.shownRoot)
+          }
+        }
+
+        RowLayout {
           width: parent.width
           spacing: root.sp(10)
 
@@ -574,6 +706,8 @@ Panel {
             Keys.onPressed: function(event) {
               if (event.key === Qt.Key_Down) root.move(1)
               else if (event.key === Qt.Key_Up) root.move(-1)
+              else if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(1)
+              else if (event.key === Qt.Key_Backtab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(-1)
               else if (event.key === Qt.Key_Tab) root.jumpGroup(1)
               else if (event.key === Qt.Key_Backtab) root.jumpGroup(-1)
               else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.activate(event.modifiers)
@@ -622,7 +756,8 @@ Panel {
         anchors.topMargin: body.gap + root.sp(12)
         anchors.horizontalCenter: parent.horizontalCenter
         text: !root.loaded && root.groups.length === 0 ? strings.t("scanning")
-          : root.groups.length === 0 ? strings.t("empty") : strings.t("empty.filtered")
+          : root.groups.length === 0 && root.scanInfo.offline ? strings.t("remote.unreachable").arg(root.machine)
+          : root.groups.length === 0 ? strings.t("empty").arg(root.shownRoot) : strings.t("empty.filtered")
         color: root.dim
       }
 
@@ -697,7 +832,7 @@ Panel {
               }
 
               PlainText {
-                visible: groupColumn.modelData.projects.length === 0
+                visible: groupColumn.modelData.projects.length === 0 && groupColumn.modelData.moved.length === 0
                 text: strings.t("group.empty")
                 color: root.dim
                 leftPadding: root.sp(8)
@@ -707,6 +842,52 @@ Panel {
               Repeater {
                 model: groupColumn.modelData.projects
                 delegate: ProjectRow {}
+              }
+
+              // Projects that were moved to another machine: click to go there.
+              Repeater {
+                model: groupColumn.modelData.moved
+                delegate: Rectangle {
+                  id: note
+                  required property var modelData
+                  readonly property bool known: root.machineList.indexOf(modelData.to) !== -1
+                  width: groupColumn.width
+                  height: root.sp(Style.spacing.popupRowHeight)
+                  radius: Style.cornerRadius
+                  color: noteMouse.containsMouse && known ? Style.hoverFill : "transparent"
+
+                  RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: root.sp(8)
+                    anchors.rightMargin: root.sp(8)
+                    spacing: root.sp(7)
+                    PlainText {
+                      text: "\u{F0256}"
+                      color: root.dim
+                      font.pixelSize: root.fs(Style.font.title)
+                      horizontalAlignment: Text.AlignHCenter
+                      Layout.preferredWidth: root.sp(18)
+                    }
+                    PlainText {
+                      text: note.modelData.name
+                      color: root.dim
+                      elide: Text.ElideRight
+                      Layout.fillWidth: true
+                    }
+                    PlainText {
+                      text: strings.t("moved.to").arg(note.modelData.to)
+                      color: note.known ? root.accent : root.dim
+                      font.pixelSize: root.fs(Style.font.bodySmall)
+                    }
+                  }
+                  MouseArea {
+                    id: noteMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: note.known ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.follow(note.modelData)
+                  }
+                }
               }
             }
           }
@@ -726,7 +907,7 @@ Panel {
           visible: !root.focused
           anchors.verticalCenter: parent.verticalCenter
           width: parent.width
-          text: strings.t("hint")
+          text: root.remote ? strings.t("hint.remote") : root.machineList.length > 0 ? strings.t("hint.machines") : strings.t("hint")
           color: root.dim
           font.pixelSize: root.fs(Style.font.caption)
           elide: Text.ElideRight
@@ -780,7 +961,7 @@ Panel {
             font.pixelSize: root.fs(Style.font.bodySmall)
           }
           PlainText {
-            text: strings.t("hint.mouse")
+            text: root.remote ? strings.t("hint.mouse.remote") : strings.t("hint.mouse")
             color: root.dim
             font.pixelSize: root.fs(Style.font.caption)
             anchors.verticalCenter: parent.verticalCenter

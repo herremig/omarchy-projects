@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "herremig.projects",
   "name": "Projects",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "herremig",
   "license": "MIT",
-  "description": "A control center for the projects under ~/Projects: grouped by first-level folder, most recently worked on first, with a filter, git state, last activity and disk use.",
+  "description": "A control center for the projects under ~/Projects, on this machine and others over SSH: grouped by first-level folder, most recently worked on first, with a filter, git state, last activity and disk use.",
   "kinds": [
     "bar-widget"
   ],
@@ -20,7 +20,9 @@
     "defaultSection": "center",
     "defaults": {
       "root": "",
-      "zoom": 1.3
+      "zoom": 1.3,
+      "machines": [],
+      "remoteRoot": "~/Projects"
     },
     "schema": [
       {

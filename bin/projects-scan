@@ -1,29 +1,43 @@
 #!/usr/bin/env bash
-# Reads the projects under a root laid out as <root>/<group>/<project>.
+# Reads the projects under a root laid out as <root>/<group>/<project>, on
+# this machine or, given a host, on another one over SSH.
 #
-#   projects-scan meta <root>            groups, projects, activity and git state
-#   projects-scan sizes <root> [max-age] disk use; silent when the cache is
-#                                        younger than max-age seconds
-#   projects-scan cached <root>          the last meta and sizes results, at once
+#   projects-scan meta <root> [host]            groups, projects, activity, git
+#   projects-scan sizes <root> [max-age] [host] disk use; silent when the cache
+#                                               is younger than max-age seconds
+#   projects-scan cached <root> [host]          the last meta and sizes results
+#
+# A remote root may start with ~/, which is the home folder over there. The
+# remote side is this same file piped to bash over SSH: nothing is installed
+# or written on the other machine, so it sticks to what bash 3.2 and the BSD
+# tools on macOS can do.
 #
 # Output is tab-separated lines:
 #   G <group>
 #   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind>
+#   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
+#   T <epoch>                         when the scan was made
+#   X                                 the host could not be reached; what
+#                                     precedes is the last scan that worked
 # ahead and behind are -1 when the branch has no upstream. Nothing here
 # changes a project: git runs without optional locks.
 set -u
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 
-self=$(readlink -f "$0")
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herremig.projects"
-# One cache per root, so switching roots never shows the other's projects.
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+
+# One cache per host and root, so switching never shows another's projects.
 use_cache() {
   local key
-  key=$(printf '%s' "$1" | md5sum | cut -c1-12)
+  key=$(printf '%s\t%s' "${2:-}" "$1" | md5sum | cut -c1-12)
   meta_cache="$cache_dir/meta-$key.tsv"
   sizes_cache="$cache_dir/sizes-$key.tsv"
 }
+
+# A host goes on ssh's command line: nothing that could read as an option.
+valid_host() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]; }
 
 # Folders that hold dependencies or caches, not work: skipped when looking
 # for the newest file.
@@ -33,15 +47,21 @@ skip=(-name .git -o -name node_modules -o -name .venv -o -name venv -o -name __p
 # Tabs and newlines would break the line format; such folders are left out.
 clean() { [[ $1 != *$'\t'* && $1 != *$'\n'* ]]; }
 
-groups() {
-  find -L "$1" -mindepth 1 -maxdepth 1 -name '.*' -prune -o -type d -printf '%P\0' 2>/dev/null
+limited() {
+  local seconds=$1
+  shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$seconds" "$@"; else "$@"; fi
 }
 
-projects() {
-  local g p
-  while IFS= read -r -d '' g; do
-    while IFS= read -r -d '' p; do printf '%s/%s\0' "$g" "$p"; done < <(groups "$1/$g")
-  done < <(groups "$1")
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+
+# The newest modification time among a folder's files, as an epoch.
+newest() {
+  if find --version >/dev/null 2>&1; then
+    find "$1" \( "${skip[@]}" \) -prune -o -type f -printf '%T@\n' 2>/dev/null
+  else
+    find "$1" \( "${skip[@]}" \) -prune -o -type f -exec stat -f %m {} + 2>/dev/null
+  fi | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'
 }
 
 kind_of() {
@@ -66,21 +86,18 @@ kind_of() {
 }
 
 one() {
-  local root=$1 rel=$2 dir="$1/$2"
-  local group=${rel%%/*} name=${rel#*/}
-  clean "$rel" || return 0
+  local root=$1 group=$2 name=$3 dir="$1/$2/$3"
 
   local activity
-  activity=$(find "$dir" \( "${skip[@]}" \) -prune -o -type f -printf '%T@\n' 2>/dev/null |
-    awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }')
-  [[ $activity -gt 0 ]] || activity=$(stat -c %Y "$dir" 2>/dev/null || echo 0)
+  activity=$(newest "$dir")
+  [[ $activity -gt 0 ]] || activity=$(mtime "$dir")
 
   local git=0 branch="" dirty=0 ahead=-1 behind=-1
   if [[ -e $dir/.git ]] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
     git=1
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
     clean "$branch" || branch=""
-    dirty=$(timeout 20 git -C "$dir" status --porcelain 2>/dev/null | wc -l)
+    dirty=$(limited 20 git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
     local committed counts
     committed=$(git -C "$dir" log -1 --format=%ct 2>/dev/null)
     [[ $committed =~ ^[0-9]+$ && $committed -gt $activity ]] && activity=$committed
@@ -94,43 +111,122 @@ one() {
 }
 
 size() {
-  local rel=$2 kb
-  clean "$rel" || return 0
-  kb=$(du -sk "$1/$2" 2>/dev/null | cut -f1)
-  [[ $kb =~ ^[0-9]+$ ]] && printf 'S\t%s\t%s\n' "$rel" "$kb"
+  local kb
+  kb=$(du -sk "$1/$2/$3" 2>/dev/null | cut -f1)
+  [[ $kb =~ ^[0-9]+$ ]] && printf 'S\t%s/%s\t%s\n' "$2" "$3" "$kb"
+}
+
+# Calls "$1 <root> <group> <project>" for every project, a few at a time.
+# Globs rather than find: they skip hidden folders and follow a symlinked
+# root, group or project the same way everywhere.
+each_project() {
+  local fn=$1 root=$2 jobs=$3 running=0 g p group name
+  for g in "$root"/*/; do
+    [[ -d $g ]] || continue
+    group=${g%/}; group=${group##*/}
+    clean "$group" || continue
+    for p in "$g"*/; do
+      [[ -d $p ]] || continue
+      name=${p%/}; name=${name##*/}
+      clean "$name" || continue
+      "$fn" "$root" "$group" "$name" &
+      running=$((running + 1))
+      if (( running >= jobs )); then wait; running=0; fi
+    done
+  done
+  wait
+}
+
+scan_meta() {
+  local root=$1 g group note name
+  for g in "$root"/*/; do
+    [[ -d $g ]] || continue
+    group=${g%/}; group=${group##*/}
+    clean "$group" || continue
+    printf 'G\t%s\n' "$group"
+    for note in "$g"*.moved-to-*; do
+      [[ -f $note ]] || continue
+      name=${note##*/}
+      clean "$name" && printf 'M\t%s\t%s\t%s\n' "$group" "${name%.moved-to-*}" "${name##*.moved-to-}"
+    done
+  done
+  each_project one "$root" 8
+  printf 'T\t%s\n' "$(date +%s)"
+}
+
+scan_sizes() { each_project size "$1" 4; }
+
+# A root as this machine sees it.
+resolve() {
+  local root=$1
+  [[ $root == "~" ]] && root=$HOME
+  [[ $root == "~/"* ]] && root="$HOME/${root#"~/"}"
+  printf '%s' "$root"
+}
+
+# Runs one of the remote-* modes below on the host, feeding it this file.
+remote() {
+  local host=$1 mode=$2 root=$3
+  limited 90 ssh "${ssh_opts[@]}" "$host" "bash -s -- $mode $(printf '%q' "$root")" <"$0" 2>/dev/null
 }
 
 meta() {
-  local root=$1 tmp
+  local root=$1 host=${2:-} tmp ok=0
   mkdir -p "$cache_dir"
   tmp=$(mktemp "$cache_dir/meta.XXXXXX")
-  {
-    while IFS= read -r -d '' g; do clean "$g" && printf 'G\t%s\n' "$g"; done < <(groups "$root")
-    projects "$root" | xargs -0 -r -P 8 -n 1 "$self" one "$root"
-  } | tee "$tmp"
-  mv -f "$tmp" "$meta_cache"
-  [[ -r $sizes_cache ]] && cat "$sizes_cache"
+  if [[ -z $host ]]; then
+    root=$(resolve "$root")
+    [[ -d $root ]] && scan_meta "$root" >"$tmp" && ok=1
+  else
+    # The last line tells a finished scan from a dropped connection.
+    remote "$host" remote-meta "$root" >"$tmp" && [[ $(tail -n 1 "$tmp") == T$'\t'* ]] && ok=1
+  fi
+  if (( ok )); then
+    mv -f "$tmp" "$meta_cache"
+    cat "$meta_cache"
+  else
+    rm -f "$tmp"
+    cat "$meta_cache" 2>/dev/null
+    [[ -n $host ]] && printf 'X\n'
+  fi
+  cat "$sizes_cache" 2>/dev/null
   return 0
 }
 
 sizes() {
-  local root=$1 max_age=${2:-0} tmp
+  local root=$1 max_age=${2:-0} host=${3:-} tmp
   [[ $max_age =~ ^[0-9]+$ ]] || max_age=0
-  if [[ -r $sizes_cache ]] && (( $(date +%s) - $(stat -c %Y "$sizes_cache") < max_age )); then
+  if [[ -r $sizes_cache ]] && (( $(date +%s) - $(mtime "$sizes_cache") < max_age )); then
     return 0
   fi
   mkdir -p "$cache_dir"
   tmp=$(mktemp "$cache_dir/sizes.XXXXXX")
-  projects "$root" | xargs -0 -r -P 4 -n 1 "$self" size "$root" | tee "$tmp"
+  if [[ -z $host ]]; then
+    root=$(resolve "$root")
+    [[ -d $root ]] && scan_sizes "$root" >"$tmp"
+  else
+    remote "$host" remote-sizes "$root" >"$tmp" || { rm -f "$tmp"; return 0; }
+  fi
   mv -f "$tmp" "$sizes_cache"
+  cat "$sizes_cache"
 }
 
+host=""
 case ${1:-} in
-meta) [[ -d ${2:-} ]] && use_cache "$2" && meta "$2" ;;
-sizes) [[ -d ${2:-} ]] && use_cache "$2" && sizes "$2" "${3:-0}" ;;
-cached) use_cache "${2:-}" && cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
-one) one "$2" "$3" ;;
-size) size "$2" "$3" ;;
-*) echo "usage: projects-scan meta <root> | sizes <root> [max-age] | cached <root>" >&2; exit 2 ;;
+meta | cached) host=${3:-} ;;
+sizes) host=${4:-} ;;
+esac
+if [[ -n $host ]] && ! valid_host "$host"; then
+  echo "projects-scan: not a host name: $host" >&2
+  exit 2
+fi
+
+case ${1:-} in
+meta) use_cache "${2:-}" "$host" && meta "${2:-}" "$host" ;;
+sizes) use_cache "${2:-}" "$host" && sizes "${2:-}" "${3:-0}" "$host" ;;
+cached) use_cache "${2:-}" "$host" && cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
+remote-meta) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_meta "$root" ;;
+remote-sizes) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_sizes "$root" ;;
+*) echo "usage: projects-scan meta <root> [host] | sizes <root> [max-age] [host] | cached <root> [host]" >&2; exit 2 ;;
 esac
 exit 0

@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
 const P = (group, name, ago = 0, o = {}) => ["P", group, name, ago < 0 ? 0 : NOW - ago, o.git ?? 1, o.branch ?? "main",
   o.dirty ?? 0, o.ahead ?? 0, o.behind ?? 0, o.kind ?? "node"].join("\t");
-const names = v => v.groups.map(g => g.name + ":" + g.projects.map(p => p.name).join(","));
+const names = v => v.groups.map(g => g.name + ":" + g.projects.map(p => p.name).concat(g.moved.map(m => m.name + ">" + m.to)).join(","));
 
 const sample = [
   "G\twork", "G\tpersonal", "G\tempty",
@@ -111,4 +111,35 @@ test("names like __proto__ are ordinary groups; duplicates and floods are bounde
 
 test("theme colours: only known names with hex values", () => {
   assert.deepEqual(M.parseThemeColors('green = "#a6e3a1"\nevil = "#000000"\nred = "url(x)"\n'), { green: "#a6e3a1" });
+});
+
+test("moved notes are listed with their group and follow the filter", () => {
+  const text = sample + "\nM\twork\told-api\tmacbook\nM\tarchive\tgone\tmhomarchy01\nM\twork\tbad\t-oProxy\nM\twork\t.x\tmac";
+  const g = M.parse(text);
+  assert.deepEqual(g.find(x => x.name === "work").moved, [{ name: "old-api", to: "macbook" }]);
+  assert.deepEqual(names(M.view(g, { now: NOW }))[0], "archive:gone>mhomarchy01");
+  assert.deepEqual(names(M.view(g, { filter: "old" })), ["work:old-api>macbook"]);
+  assert.deepEqual(names(M.view(g, { filter: "macbook" })), ["work:old-api>macbook"]);
+  assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["work:api"]);
+  assert.equal(M.view(g, {}).flat.length, 4);
+});
+
+test("scan time and offline marker", () => {
+  assert.deepEqual(M.info(sample), { scannedAt: 0, offline: false });
+  assert.deepEqual(M.info(sample + "\nT\t1700000000\nX\n"), { scannedAt: 1700000000, offline: true });
+  assert.deepEqual(M.info("T\tsoon\nX-ray"), { scannedAt: 0, offline: false });
+});
+
+test("machines: valid, distinct host names only", () => {
+  assert.deepEqual(M.machines(["mhomarchy01", "macbook", "macbook", "-oProxyCommand=x", "a b", "", 7, "host;rm"]), ["mhomarchy01", "macbook", "7"]);
+  assert.deepEqual(M.machines("one, two  three"), ["one", "two", "three"]);
+  assert.deepEqual(M.machines(null), []);
+  assert.equal(M.machines(Array.from({ length: 30 }, (_, i) => "h" + i)).length, 8);
+  assert.equal(M.validHost("user@host"), false);
+});
+
+test("remote command quotes hostile names", () => {
+  assert.equal(M.remoteCommand("~/Projects", "work/api"), `cd "$HOME"/'Projects'/'work/api' && exec "\${SHELL:-sh}" -l`);
+  assert.equal(M.remoteCommand("/srv/my code", "g/it's $(rm -rf ~)"), `cd '/srv/my code'/'g/it'\\''s $(rm -rf ~)' && exec "\${SHELL:-sh}" -l`);
+  assert.equal(M.shellQuote("a'b"), `'a'\\''b'`);
 });

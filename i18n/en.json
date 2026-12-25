@@ -1,6 +1,9 @@
 {
   "tooltip": "Projects",
-  "stat.projects": { "one": "project", "other": "projects" },
+  "stat.projects": {
+    "one": "project",
+    "other": "projects"
+  },
   "stat.week": "active this week",
   "stat.dirty": "uncommitted",
   "stat.unpushed": "unpushed",
@@ -10,12 +13,18 @@
   "sort.name": "Name",
   "sort.size": "Size",
   "refresh": "Rescan projects and sizes",
-  "empty": "No projects found in ~/Projects",
+  "empty": "No projects found in %1",
   "empty.filtered": "No project matches",
   "scanning": "Scanning projects…",
   "group.empty": "No projects",
-  "group.summary": { "one": "%1 project · %2", "other": "%1 projects · %2" },
-  "group.count": { "one": "%1 project", "other": "%1 projects" },
+  "group.summary": {
+    "one": "%1 project · %2",
+    "other": "%1 projects · %2"
+  },
+  "group.count": {
+    "one": "%1 project",
+    "other": "%1 projects"
+  },
   "age.now": "now",
   "age.never": "—",
   "age.m": "%1m",
@@ -27,12 +36,30 @@
   "size": "%1 %2",
   "size.unknown": "…",
   "detail.worked": "Last worked on %1",
-  "detail.changes": { "one": "%1 uncommitted change", "other": "%1 uncommitted changes" },
+  "detail.changes": {
+    "one": "%1 uncommitted change",
+    "other": "%1 uncommitted changes"
+  },
   "detail.clean": "Clean",
-  "detail.ahead": { "one": "%1 commit to push", "other": "%1 commits to push" },
-  "detail.behind": { "one": "%1 commit to pull", "other": "%1 commits to pull" },
+  "detail.ahead": {
+    "one": "%1 commit to push",
+    "other": "%1 commits to push"
+  },
+  "detail.behind": {
+    "one": "%1 commit to pull",
+    "other": "%1 commits to pull"
+  },
   "detail.noUpstream": "No upstream",
   "detail.noGit": "Not a git repository",
   "hint": "↑↓ move · Tab next group · Enter terminal · Shift+Enter files · Ctrl+Enter editor · Esc close",
-  "hint.mouse": "Click terminal · Right click files · Middle click editor"
+  "hint.mouse": "Click terminal · Right click files · Middle click editor",
+  "machine.local": "This machine",
+  "remote.connecting": "Connecting to %1…",
+  "remote.live": "%1",
+  "remote.unreachable": "Can't reach %1",
+  "remote.stale": "Can't reach %1 · showing its projects as of %2",
+  "moved.to": "→ moved to %1",
+  "hint.machines": "↑↓ move · Tab next group · Ctrl+Tab next machine · Enter terminal · Shift+Enter files · Ctrl+Enter editor · Esc close",
+  "hint.remote": "↑↓ move · Tab next group · Ctrl+Tab next machine · Enter SSH terminal · Esc close",
+  "hint.mouse.remote": "Click SSH terminal"
 }
