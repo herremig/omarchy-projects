@@ -25,7 +25,7 @@ test("parses groups, projects and sizes; a later size wins", () => {
   assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
   const api = g[2].projects.find(p => p.name === "api");
   assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
-    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", sizeKb: 4096 });
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", gitState: "remote", sizeKb: 4096 });
   assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
 });
 
@@ -59,7 +59,7 @@ test("flags narrow to this week, uncommitted and unpushed", () => {
   assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:Web,api"]);
   assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["work:api"]);
   assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["work:Web"]);
-  assert.deepEqual(M.stats(g, NOW), { projects: 4, week: 2, dirty: 1, unpushed: 1, sizeKb: 10490356, sized: 3 });
+  assert.deepEqual(M.stats(g, NOW), { projects: 4, week: 2, dirty: 1, unpushed: 1, sizeKb: 10490356, sized: 3, gitRemote: 3, gitLocal: 0, gitNone: 1 });
 });
 
 test("ages and heat", () => {
@@ -189,4 +189,19 @@ test("columns are kept only for details some shown project has", () => {
   assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, branch: false, dirty: false, ahead: false, behind: false });
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
+});
+
+test("git state: remote, local only, or none", () => {
+  const st = (o, extra = "") => M.parse(P("w", "x", 0, o) + extra)[0].projects[0].gitState;
+  assert.equal(st({ git: 1 }, "\tREADME.md\t1"), "remote");
+  assert.equal(st({ git: 1 }, "\t\t0"), "local");
+  assert.equal(st({ git: 1, ahead: 0 }, "\t\tjunk"), "local");
+  assert.equal(st({ git: 0, ahead: -1 }, "\t\t1"), "none");
+  // Lines from before the remote field: go by the upstream.
+  assert.equal(st({ git: 1, ahead: 0 }), "remote");
+  assert.equal(st({ git: 1, ahead: -1 }), "local");
+  const g = M.parse([P("w", "a", 0, { git: 1 }) + "\t\t1", P("w", "b", 0, { git: 1 }) + "\t\t0", P("w", "c", 0, { git: 0 }) + "\t\t0"].join("\n"));
+  assert.deepEqual(names(M.view(g, { filter: "git-local" })), ["w:b"]);
+  assert.deepEqual(names(M.view(g, { filter: "no-git" })), ["w:c"]);
+  assert.deepEqual(names(M.view(g, { filter: "git-remote" })), ["w:a"]);
 });

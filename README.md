@@ -19,7 +19,8 @@ It expects this layout, where the first folder is the group and the second is th
 
 - **Stat tiles** — how many projects you have, how many were active this week, how many have uncommitted changes or commits to push, and the total on disk. Click the week, uncommitted or unpushed tile to see only those projects.
 - **One column per group**, headed with its project count and total size.
-- **Each project** — an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), its branch when that isn't `main` or `master`, uncommitted (`●`) and unpushed (`↑`) counts, how long ago it was worked on, and its size. The colour tells how fresh it is: today, this week, this month, or older. The thin bar under each row compares its size with your largest project.
+- **Each project** — an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), uncommitted (`●`) and unpushed (`↑`) counts, how long ago it was worked on, and its size. The colour tells how fresh it is: today, this week, this month, or older. The thin bar under each row compares its size with your largest project.
+- **Git at a glance** — a glyph beside each project's icon: a cloud for a repository with a remote, the git mark for one that exists only on that machine, a faint dot for no git at all. The footer counts each, and typing `git-remote`, `git-local` or `no-git` in the filter lists just those.
 - **The footer** — the exact date, branch, changes and size of the project under the pointer or the keyboard cursor.
 
 Type to filter by group, name, branch or kind:

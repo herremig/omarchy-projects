@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "herremig.projects",
   "name": "Projects",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "author": "herremig",
   "license": "MIT",
   "description": "A control center for the projects under ~/Projects, on this machine and others over SSH: grouped by first-level folder, most recently worked on first, with a filter, git state, last activity and disk use.",

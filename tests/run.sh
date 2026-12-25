@@ -29,8 +29,8 @@ mkdir -p "$tmp/root/work/api" "$tmp/root/work/.hidden" "$tmp/root/.secret/x" "$t
 touch "$tmp/root/work/api/package.json" "$tmp/root/work/api/README.md" "$tmp/root/loose.txt"
 out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | sort)
 grep -q $'^G\tempty$' <<<"$out"
-grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md$' <<<"$out"
-grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t$' <<<"$out"
+grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0$' <<<"$out"
+grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
@@ -52,4 +52,9 @@ ran=$(PATH="$tmp:$PATH" bash -c "$script" move 'OK $(touch '"$tmp"'/pwned)' FAIL
 grep -q 'a b|$(id)|' <<<"$ran" && grep -q 'OK $(touch' <<<"$ran" && [[ ! -e $tmp/pwned ]]
 ran=$(bash -c "$script" move OK FAIL KEY false </dev/null)
 grep -q 'FAIL (1)' <<<"$ran"
+# git state: a repository without a remote, then with one.
+git -C "$tmp/root/work/api" init -q 2>/dev/null
+grep -q $'^P\twork\tapi\t.*\tREADME.md\t0$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+git -C "$tmp/root/work/api" remote add origin https://example.invalid/x.git
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 echo "all tests passed"

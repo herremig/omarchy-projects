@@ -48,7 +48,7 @@ Panel {
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
-  readonly property int columnWidth: root.sp(530)
+  readonly property int columnWidth: root.sp(470)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
   // -------------------------------------------------------------------------
@@ -167,6 +167,13 @@ Panel {
     python: "\u{F0320}", typescript: "\u{F06E6}", node: "\u{F0399}", ruby: "\u{F0D2D}", docker: "\u{F0868}",
     notebook: "\u{F0EBF}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
   })
+
+  // One glyph per row says where a project's history lives.
+  readonly property var gitGlyphs: ({ remote: "\u{F12CC}", local: "\u{F02A2}", none: "\u{F09DF}" })
+  function gitColor(state) { return state === "remote" ? blue : state === "local" ? orange : Qt.alpha(dim, 0.6) }
+  function gitLabel(state) {
+    return state === "remote" ? strings.t("git.remote") : state === "local" ? strings.t("git.local") : strings.t("git.none")
+  }
 
   function ageText(then) {
     var a = Model.age(root.now, then)
@@ -553,7 +560,6 @@ Panel {
     readonly property bool isCursor: root.cursor === project.flat
     readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
     readonly property bool movable: root.canDrag && Model.movable(project.path)
-    readonly property bool sideBranch: Model.sideBranch(project)
 
     width: parent ? parent.width : 0
     height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
@@ -577,6 +583,14 @@ Panel {
         font.pixelSize: root.fs(Style.font.title)
         horizontalAlignment: Text.AlignHCenter
         Layout.preferredWidth: root.sp(18)
+      }
+      // Git with a remote, git on this machine only, or no git.
+      PlainText {
+        text: root.gitGlyphs[row.project.gitState] || root.gitGlyphs.none
+        color: root.gitColor(row.project.gitState)
+        font.pixelSize: root.fs(Style.font.body)
+        horizontalAlignment: Text.AlignHCenter
+        Layout.preferredWidth: root.sp(16)
       }
       PlainText {
         text: row.project.name
@@ -617,15 +631,6 @@ Panel {
           onContainsMouseChanged: if (containsMouse) root.pointed = row.project
           onClicked: root.launch(row.project, "readme")
         }
-      }
-      PlainText {
-        visible: root.shown.cols.branch
-        text: row.sideBranch ? "\u{F062C} " + row.project.branch : ""
-        color: root.dim
-        font.pixelSize: root.fs(Style.font.caption)
-        elide: Text.ElideRight
-        Layout.preferredWidth: root.sp(84)
-        Layout.maximumWidth: root.sp(84)
       }
       PlainText {
         visible: root.shown.cols.dirty
@@ -1147,10 +1152,40 @@ Panel {
         height: root.sp(20)
         clip: true
 
+        // What the git glyph on each row means, with how many there are.
+        Row {
+          id: legend
+          visible: !root.focused
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: root.sp(14)
+          Repeater {
+            model: [
+              { state: "remote", n: root.totals.gitRemote },
+              { state: "local", n: root.totals.gitLocal },
+              { state: "none", n: root.totals.gitNone }
+            ]
+            delegate: Row {
+              required property var modelData
+              spacing: root.sp(4)
+              PlainText {
+                text: root.gitGlyphs[modelData.state]
+                color: root.gitColor(modelData.state)
+                font.pixelSize: root.fs(Style.font.bodySmall)
+              }
+              PlainText {
+                text: strings.t("legend.item").arg(root.gitLabel(modelData.state)).arg(root.fmt(modelData.n))
+                color: root.dim
+                font.pixelSize: root.fs(Style.font.caption)
+              }
+            }
+          }
+        }
+
         PlainText {
           visible: !root.focused
           anchors.verticalCenter: parent.verticalCenter
-          width: parent.width
+          width: parent.width - legend.width - root.sp(16)
           text: root.remote ? strings.t("hint.remote") : root.machineList.length > 0 ? strings.t("hint.machines") : strings.t("hint")
           color: root.dim
           font.pixelSize: root.fs(Style.font.caption)
@@ -1180,8 +1215,13 @@ Panel {
             font.pixelSize: root.fs(Style.font.bodySmall)
           }
           PlainText {
-            text: !parent.p.git ? strings.t("detail.noGit")
-              : parent.p.dirty > 0 ? strings.tn("detail.changes", parent.p.dirty).arg(root.fmt(parent.p.dirty))
+            text: root.gitLabel(parent.p.gitState)
+            color: root.gitColor(parent.p.gitState)
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            visible: !!parent.p.git
+            text: parent.p.dirty > 0 ? strings.tn("detail.changes", parent.p.dirty).arg(root.fmt(parent.p.dirty))
               : strings.t("detail.clean")
             color: parent.p.dirty > 0 ? root.yellow : root.dim
             font.pixelSize: root.fs(Style.font.bodySmall)
@@ -1189,7 +1229,7 @@ Panel {
           PlainText {
             visible: !!parent.p.git
             text: parent.p.ahead > 0 ? strings.tn("detail.ahead", parent.p.ahead).arg(root.fmt(parent.p.ahead))
-              : parent.p.ahead < 0 ? strings.t("detail.noUpstream") : ""
+              : parent.p.ahead < 0 && parent.p.gitState === "remote" ? strings.t("detail.noUpstream") : ""
             color: parent.p.ahead > 0 ? root.blue : root.dim
             font.pixelSize: root.fs(Style.font.bodySmall)
           }

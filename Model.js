@@ -42,7 +42,7 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, readme, sizeKb }], moved: [{ name, to }] }] with groups in
+// ahead, behind, kind, readme, gitState, sizeKb }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
 // same project wins. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
@@ -67,7 +67,7 @@ function parse(output) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
       if (validName(f[1])) group(f[1])
-    } else if (f[0] === "P" && (f.length === 10 || f.length === 11)) {
+    } else if (f[0] === "P" && f.length >= 10 && f.length <= 12) {
       if (!validName(f[1]) || !validName(f[2]) || total >= MAX_PROJECTS) continue
       var path = f[1] + "/" + f[2]
       if (byPath["p:" + path]) continue
@@ -84,6 +84,10 @@ function parse(output) {
         kind: KINDS.indexOf(f[9]) !== -1 ? f[9] : "folder",
         // Only ever a file named README.md, in whatever case: it is opened.
         readme: /^readme\.md$/i.test(f[10] || "") ? f[10] : "",
+        // "remote": a git repository with a remote; "local": one without;
+        // "none": not a repository. Scans from before this was reported
+        // only know a remote through the branch's upstream.
+        gitState: f[4] !== "1" ? "none" : (f.length === 12 ? f[11] === "1" : count(f[7], -1) >= 0) ? "remote" : "local",
         sizeKb: -1
       }
       byPath["p:" + path] = p
@@ -153,7 +157,7 @@ function remoteCommand(root, path) {
 
 // Totals over every project, whatever is filtered.
 function stats(groups, now) {
-  var out = { projects: 0, week: 0, dirty: 0, unpushed: 0, sizeKb: 0, sized: 0 }
+  var out = { projects: 0, week: 0, dirty: 0, unpushed: 0, sizeKb: 0, sized: 0, gitRemote: 0, gitLocal: 0, gitNone: 0 }
   for (var i = 0; i < groups.length; i++) {
     for (var j = 0; j < groups[i].projects.length; j++) {
       var p = groups[i].projects[j]
@@ -161,6 +165,9 @@ function stats(groups, now) {
       if (matchesFlag(p, "week", now)) out.week++
       if (matchesFlag(p, "dirty", now)) out.dirty++
       if (matchesFlag(p, "unpushed", now)) out.unpushed++
+      if (p.gitState === "remote") out.gitRemote++
+      else if (p.gitState === "local") out.gitLocal++
+      else out.gitNone++
       if (p.sizeKb >= 0) { out.sizeKb += p.sizeKb; out.sized++ }
     }
   }
@@ -177,7 +184,9 @@ function matchesFlag(p, flag, now) {
 // Every word of the filter must appear somewhere in the project's group,
 // name, branch or kind, without regard to case.
 function matchesFilter(p, words) {
-  var hay = (p.path + " " + p.branch + " " + p.kind).toLowerCase()
+  // git-remote, git-local and no-git can be typed to find projects by that.
+  var state = p.gitState === "remote" ? "git-remote" : p.gitState === "local" ? "git-local" : p.gitState === "none" ? "no-git" : ""
+  var hay = (p.path + " " + p.branch + " " + p.kind + " " + state).toLowerCase()
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) === -1) return false
   return true
 }

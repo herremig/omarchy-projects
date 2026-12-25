@@ -49,8 +49,7 @@
     "one": "%1 commit to pull",
     "other": "%1 commits to pull"
   },
-  "detail.noUpstream": "No upstream",
-  "detail.noGit": "Not a git repository",
+  "detail.noUpstream": "Branch not pushed",
   "hint": "↑↓ move · Tab next group · Enter terminal · Shift+Enter files · Ctrl+Enter editor · Esc close",
   "hint.mouse": "Click terminal · Right click files · Middle click editor · README icon opens it",
   "machine.local": "This machine",
@@ -74,5 +73,9 @@
   "move.failed": "The move did not finish",
   "move.key": "Press any key to close ",
   "remote.unreachable.why": "Can't reach %1: %2",
-  "remote.stale.why": "Can't reach %1: %2 · showing its projects as of %3"
+  "remote.stale.why": "Can't reach %1: %2 · showing its projects as of %3",
+  "git.remote": "Git with a remote",
+  "git.local": "Git, local only",
+  "git.none": "No git",
+  "legend.item": "%1 %2"
 }
