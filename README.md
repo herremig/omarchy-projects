@@ -2,7 +2,7 @@
 
 A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder, with the ones you worked on most recently at the top.
 
-![The Projects panel: stat tiles, a filter box and one column of projects per group](docs/overview.png)
+![The Projects panel: stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, changes, age and size](docs/overview.png)
 
 It expects this layout, where the first folder is the group and the second is the project:
 
@@ -19,11 +19,15 @@ It expects this layout, where the first folder is the group and the second is th
 
 - **Stat tiles** — how many projects you have, how many were active this week, how many have uncommitted changes or commits to push, and the total on disk. Click the week, uncommitted or unpushed tile to see only those projects.
 - **One column per group**, headed with its project count and total size.
-- **Each project** — an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), uncommitted (`●`) and unpushed (`↑`) counts, how long ago it was worked on, and its size. The colour tells how fresh it is: today, this week, this month, or older. The thin bar under each row compares its size with your largest project.
-- **Git at a glance** — a glyph beside each project's icon: a cloud for a repository with a remote, the git mark for one that exists only on that machine, a faint dot for no git at all. The footer counts each, and typing `git-remote`, `git-local` or `no-git` in the filter lists just those.
-- **The footer** — the exact date, branch, changes and size of the project under the pointer or the keyboard cursor.
+- **Each project**, with every detail in its own column so the rows line up:
+  - an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), coloured by how fresh it is: today, this week, this month, or older;
+  - where its git history lives: a cloud for a repository with a remote, the git mark for one that exists only on that machine, a faint dot for no git at all;
+  - a markdown icon when it has a `README.md`; click it to read the file in your default markdown program;
+  - uncommitted (`●`) and unpushed (`↑`) counts;
+  - how long ago it was worked on, and its size, with a thin bar comparing that size with your largest project.
+- **The footer** — a legend counting the projects with a remote, local-only and without git; and, for the project under the pointer or the keyboard cursor, the exact date, branch, git state, changes and size.
 
-Type to filter by group, name, branch or kind:
+Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too.
 
 ![Filtering the list by typing](docs/filter.png)
 
