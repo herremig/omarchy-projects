@@ -73,5 +73,6 @@
   "move.done": "Moved.",
   "move.failed": "The move did not finish",
   "move.key": "Press any key to close ",
-  "remote.unreachable.why": "Can't reach %1: %2"
+  "remote.unreachable.why": "Can't reach %1: %2",
+  "remote.stale.why": "Can't reach %1: %2 · showing its projects as of %3"
 }

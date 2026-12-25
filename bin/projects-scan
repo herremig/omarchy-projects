@@ -27,7 +27,12 @@ set -u
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herremig.projects"
-ssh_opts=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+# One connection per machine, kept for two minutes and shared by every scan
+# in that time. Machines commonly rate-limit SSH (ufw's "limit" refuses a
+# seventh connection within 30 seconds), and a scan would otherwise open two.
+ssh_dir="${XDG_RUNTIME_DIR:-$cache_dir}"
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+  -o ControlMaster=auto -o ControlPersist=120 -o "ControlPath=$ssh_dir/herremig.projects-%C")
 
 # One cache per host and root, so switching never shows another's projects.
 use_cache() {

@@ -68,7 +68,8 @@ omarchy bar set herremig.projects remoteRoot '~/Projects'   # the folder over th
 Each name is a host `ssh` can reach without asking for a password (a key, and an entry in `~/.ssh/config` if the name needs one). A row of machine buttons then appears at the top of the panel; `Ctrl+Tab` steps through them.
 
 - A machine is scanned only when you select it or rescan. Nothing is installed or written on it: the scanner is piped to `bash` over SSH, and works with the tools on Linux and macOS.
-- When a machine can't be reached, the panel shows the projects from the last scan that worked and says how old that is.
+- Scans of a machine share one SSH connection, kept open for two minutes, so they stay under a firewall's connection rate limit (such as `ufw limit ssh`).
+- When a machine can't be reached, the panel shows the projects from the last scan that worked and says why and how old that is.
 - Clicking a remote project opens a terminal with an SSH session in its folder. The file manager and editor actions are for this machine only.
 - A `<project>.moved-to-<machine>` file beside your projects is shown as a note that the project moved; click it to jump to that machine.
 

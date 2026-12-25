@@ -743,7 +743,9 @@ Panel {
             text: root.dragProject ? strings.t("drag.hint")
               : !root.remote ? (root.canDrag ? strings.t("hint.drag") : "")
               : root.scanInfo.offline && root.scanInfo.scannedAt > 0
-                ? strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt))
+                ? (root.scanInfo.reason !== ""
+                  ? strings.t("remote.stale.why").arg(root.machine).arg(root.scanInfo.reason).arg(root.dateText(root.scanInfo.scannedAt))
+                  : strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt)))
               : root.scanInfo.offline ? root.unreachableText
               : !root.loaded ? strings.t("remote.connecting").arg(root.machine)
               : strings.t("remote.live").arg(root.shownRoot)
@@ -870,7 +872,7 @@ Panel {
         anchors.topMargin: body.gap + root.sp(12)
         anchors.horizontalCenter: parent.horizontalCenter
         text: !root.loaded && root.groups.length === 0 ? strings.t("scanning")
-          : root.scanInfo.offline && (root.groups.length === 0 || root.scanInfo.reason !== "") ? root.unreachableText
+          : root.scanInfo.offline && root.groups.length === 0 ? root.unreachableText
           : root.groups.length === 0 ? strings.t("empty").arg(root.shownRoot) : strings.t("empty.filtered")
         color: root.dim
       }
