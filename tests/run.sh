@@ -29,8 +29,8 @@ mkdir -p "$tmp/root/work/api" "$tmp/root/work/.hidden" "$tmp/root/.secret/x" "$t
 touch "$tmp/root/work/api/package.json" "$tmp/root/work/api/README.md" "$tmp/root/loose.txt"
 out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | sort)
 grep -q $'^G\tempty$' <<<"$out"
-grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0$' <<<"$out"
-grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0$' <<<"$out"
+grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0\t$' <<<"$out"
+grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0\t$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
@@ -54,7 +54,44 @@ ran=$(bash -c "$script" move OK FAIL KEY false </dev/null)
 grep -q 'FAIL (1)' <<<"$ran"
 # git state: a repository without a remote, then with one.
 git -C "$tmp/root/work/api" init -q 2>/dev/null
-grep -q $'^P\twork\tapi\t.*\tREADME.md\t0$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+touch "$tmp/root/work/api/index.html"
+grep -q $'^P\twork\tapi\t.*\tREADME.md\t0\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 git -C "$tmp/root/work/api" remote add origin https://example.invalid/x.git
-grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+# checks: run once per project, again only when something in it changed.
+cat >"$tmp/checker" <<'CHECK'
+#!/usr/bin/env bash
+echo run >>"$COUNT"
+echo "checked: 1"
+[[ -f ${@: -1}/README.md ]] || echo "   1  Missing README.md"
+[[ ${@: -1} == */empty/* ]] && exit 3
+exit 0
+CHECK
+chmod +x "$tmp/checker"
+mkdir -p "$tmp/root/empty/broken"
+export COUNT="$tmp/count"
+cscan() { XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" checks "$tmp/root" "$@" | sort; }
+out=$(cscan "$tmp/checker" --summary)
+grep -q $'^C\twork/api\tok\t0$' <<<"$out"
+grep -q $'^C\tplay/<b>bold\tfindings\t1$' <<<"$out"
+grep -q $'^C\tempty/broken\tfailed\t' <<<"$out"
+[[ $(wc -l <"$COUNT") -eq 3 ]]
+[[ $(cscan "$tmp/checker" --summary) == "$out" ]]
+[[ $(wc -l <"$COUNT") -eq 3 ]]
+grep -q $'^C\twork/api\tok\t0$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
+[[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" show-check "$tmp/root" play '<b>bold') == $'checked: 1\n   1  Missing README.md' ]]
+! XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" show-check "$tmp/root" .. api 2>/dev/null
+[[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" show-check "$tmp/root" work nope) ]]
+sleep 1.1
+rm "$tmp/root/work/api/README.md"
+grep -q $'^C\twork/api\tfindings\t1$' <<<"$(cscan "$tmp/checker" --summary)"
+[[ $(wc -l <"$COUNT") -eq 4 ]]
+mkdir "$tmp/root/work/api/sub"; sleep 1.1; touch "$tmp/root/work/api/sub/deep.txt"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 5 ]]
+# Another command checks everything again; none clears the results.
+cscan "$tmp/checker" >/dev/null
+[[ $(wc -l <"$COUNT") -eq 8 ]]
+[[ -z $(cscan) ]]
+! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
 echo "all tests passed"

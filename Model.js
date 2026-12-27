@@ -13,6 +13,7 @@ var MAX_MACHINES = 8
 var KINDS = ["dotnet", "rust", "go", "terraform", "azure", "python", "typescript", "node", "ruby",
   "docker", "notebook", "web", "shell", "docs", "folder"]
 var SORTS = ["recent", "name", "size"]
+var CHECKS = ["ok", "findings", "failed"]
 var FLAGS = ["all", "week", "dirty", "unpushed"]
 var THEME_COLORS = ["green", "red", "yellow", "blue", "cyan", "magenta", "orange"]
 
@@ -42,9 +43,10 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, readme, gitState, sizeKb }], moved: [{ name, to }] }] with groups in
+// ahead, behind, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
-// same project wins. `moved` are the <project>.moved-to-<machine> notes.
+// same project wins. check is "" until a C line gives "ok", "findings" or
+// "failed", with how many findings. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
   var byGroup = {}
@@ -62,12 +64,12 @@ function parse(output) {
     return byGroup[key]
   }
 
-  var sizes = []
+  var sizes = [], checks = []
   for (var i = 0; i < lines.length; i++) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
       if (validName(f[1])) group(f[1])
-    } else if (f[0] === "P" && f.length >= 10 && f.length <= 12) {
+    } else if (f[0] === "P" && f.length >= 10 && f.length <= 13) {
       if (!validName(f[1]) || !validName(f[2]) || total >= MAX_PROJECTS) continue
       var path = f[1] + "/" + f[2]
       if (byPath["p:" + path]) continue
@@ -84,11 +86,15 @@ function parse(output) {
         kind: KINDS.indexOf(f[9]) !== -1 ? f[9] : "folder",
         // Only ever a file named README.md, in whatever case: it is opened.
         readme: /^readme\.md$/i.test(f[10] || "") ? f[10] : "",
+        // Only ever index.html at the project's top: it is opened too.
+        page: f[12] === "index.html" ? f[12] : "",
         // "remote": a git repository with a remote; "local": one without;
         // "none": not a repository. Scans from before this was reported
         // only know a remote through the branch's upstream.
-        gitState: f[4] !== "1" ? "none" : (f.length === 12 ? f[11] === "1" : count(f[7], -1) >= 0) ? "remote" : "local",
-        sizeKb: -1
+        gitState: f[4] !== "1" ? "none" : (f.length >= 12 ? f[11] === "1" : count(f[7], -1) >= 0) ? "remote" : "local",
+        sizeKb: -1,
+        check: "",
+        findings: 0
       }
       byPath["p:" + path] = p
       g.projects.push(p)
@@ -99,7 +105,15 @@ function parse(output) {
       if (mg && mg.moved.length < MAX_PROJECTS) mg.moved.push({ name: f[2], to: f[3] })
     } else if (f[0] === "S" && f.length === 3) {
       sizes.push(f)
+    } else if (f[0] === "C" && f.length === 4) {
+      checks.push(f)
     }
+  }
+  for (var c = 0; c < checks.length; c++) {
+    var checked = byPath["p:" + checks[c][1]]
+    if (!checked || CHECKS.indexOf(checks[c][2]) === -1) continue
+    checked.check = checks[c][2]
+    checked.findings = Math.min(count(checks[c][3], 0), 9999)
   }
   for (var s = 0; s < sizes.length; s++) {
     var target = byPath["p:" + sizes[s][1]]
@@ -186,6 +200,8 @@ function matchesFlag(p, flag, now) {
 function matchesFilter(p, words) {
   // git-remote, git-local and no-git can be typed to find projects by that.
   var state = p.gitState === "remote" ? "git-remote" : p.gitState === "local" ? "git-local" : p.gitState === "none" ? "no-git" : ""
+  // check-ok, check-findings and check-failed too.
+  if (p.check) state += " check-" + p.check
   var hay = (p.path + " " + p.branch + " " + p.kind + " " + state).toLowerCase()
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) === -1) return false
   return true
@@ -214,7 +230,7 @@ function view(groups, opts) {
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], maxKb: 0, cols: { readme: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], maxKb: 0, cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
@@ -227,6 +243,8 @@ function view(groups, opts) {
       for (var k in p) copy[k] = p[k]
       kept.push(copy)
       if (p.readme) out.cols.readme = true
+      if (p.page) out.cols.page = true
+      if (p.check) out.cols.check = true
       if (sideBranch(p)) out.cols.branch = true
       if (p.dirty > 0) out.cols.dirty = true
       if (p.ahead > 0) out.cols.ahead = true
@@ -312,6 +330,33 @@ function canMove(from, to) {
   return validHost(from === "" ? to : from)
 }
 
+// The `checkCommand` setting: a program, by name or path, and plain
+// arguments after it, as a list; empty when any word is unfit. It is run
+// without a shell, with the project's folder as the last argument.
+function checkCommand(value, home) {
+  var words = String(value || "").trim().split(/\s+/).filter(function(w) { return w !== "" })
+  if (words.length === 0 || words.length > 8) return []
+  var program = moveProgram(words[0], home)
+  if (program === "") return []
+  var out = [program]
+  for (var i = 1; i < words.length; i++) {
+    if (!/^[A-Za-z0-9._=:\/-]{1,64}$/.test(words[i])) return []
+    out.push(words[i])
+  }
+  return out
+}
+
+// What a check program printed, made fit to show as plain text: no control
+// characters, no blank lines at either end, and bounded.
+function checkText(output) {
+  var lines = String(output || "").slice(0, 65536).replace(/\r/g, "").split("\n").slice(0, 400)
+  for (var i = 0; i < lines.length; i++)
+    lines[i] = lines[i].replace(/\t/g, "    ").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 400).replace(/\s+$/, "")
+  while (lines.length > 0 && lines[0] === "") lines.shift()
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop()
+  return lines.join("\n")
+}
+
 // The `moveCommand` setting: one program, by name or path, no arguments.
 function moveProgram(value, home) {
   var v = String(value || "").trim()
@@ -332,4 +377,59 @@ function moveArgs(program, path, from, to, local, messages) {
   var m = messages || {}
   return ["bash", "-c", MOVE_SCRIPT, "move", String(m.ok || "Moved."), String(m.failed || "The move did not finish"),
     String(m.key || "Press any key to close"), program, path, from === "" ? local : from, to === "" ? local : to]
+}
+
+// ---- the commands tab
+
+var MAX_DOC_LINES = 400
+var MAX_DOC_CHARS = 400
+
+// The `commands` setting: the markdown file the Commands tab shows.
+// <root>/COMMANDS.md when empty; an absolute path or one under ~/ otherwise.
+function docPath(value, home, root) {
+  var v = String(value || "").trim()
+  if (v.indexOf("~/") === 0 && home) v = home + v.slice(1)
+  if (v === "" || v.charAt(0) !== "/" || v.length > 1024 || /[\x00-\x1f\x7f]/.test(v)) return root + "/COMMANDS.md"
+  return v
+}
+
+// A small, safe reading of a markdown file, for showing as plain text:
+// [{ kind, text, term }] where kind is "title" (#), "heading" (## and
+// deeper), "item" (a bullet; `term` is what comes before " — ", " – " or
+// " - ", usually a command), "code" (a line of a fenced block), "text" or
+// "gap" (blank lines, never two in a row). Nothing in it is ever markup:
+// backticks, emphasis marks and link targets are dropped.
+function doc(text) {
+  var out = []
+  var lines = String(text || "").split("\n")
+  var fenced = false
+  function plain(s) {
+    return s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|[.,;:!?]|$)/g, "$1$2").trim()
+  }
+  for (var i = 0; i < lines.length && out.length < MAX_DOC_LINES; i++) {
+    var line = lines[i].replace(/\t/g, "  ").replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_DOC_CHARS).replace(/\s+$/, "")
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue }
+    if (fenced) { out.push({ kind: "code", text: line, term: "" }); continue }
+    var m
+    if (line.trim() === "") {
+      if (out.length > 0 && out[out.length - 1].kind !== "gap") out.push({ kind: "gap", text: "", term: "" })
+    } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
+      out.push({ kind: m[1].length === 1 ? "title" : "heading", text: plain(m[2]), term: "" })
+    } else if ((m = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line))) {
+      var parts = /^(.*?)\s+[—–-]\s+(.*)$/.exec(m[1])
+      out.push(parts ? { kind: "item", text: plain(parts[2]), term: plain(parts[1]) }
+        : { kind: "item", text: plain(m[1]), term: "" })
+    } else if (/^ {4,}\S/.test(line) && (out.length === 0 || out[out.length - 1].kind !== "text")) {
+      out.push({ kind: "code", text: line.replace(/^ {4}/, ""), term: "" })
+    } else {
+      // A line carrying on a paragraph or a bullet joins it.
+      var last = out.length > 0 ? out[out.length - 1] : null
+      if (last && (last.kind === "text" || (last.kind === "item" && /^\s/.test(line))))
+        last.text = (last.text + " " + plain(line)).slice(0, MAX_DOC_CHARS * 4)
+      else out.push({ kind: "text", text: plain(line), term: "" })
+    }
+  }
+  while (out.length > 0 && out[out.length - 1].kind === "gap") out.pop()
+  return out
 }

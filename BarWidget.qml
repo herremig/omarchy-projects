@@ -45,6 +45,9 @@ Panel {
   // `<program> <group>/<project> <from-machine> <to-machine>`. With it set,
   // a project can be dragged onto a machine button. None by default.
   readonly property string moveProgram: Model.moveProgram(setting("moveCommand", ""), Quickshell.env("HOME"))
+  // checkCommand: a program run as `<program> [args...] <project-folder>` for
+  // each project here whose files changed since its last run.
+  readonly property var checkWords: Model.checkCommand(setting("checkCommand", ""), Quickshell.env("HOME"))
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
@@ -63,7 +66,7 @@ Panel {
   readonly property string scanRoot: remote ? remoteRoot : projectsRoot
   readonly property string storeKey: machine + "\t" + scanRoot
   property var store: ({})
-  readonly property var current: store[storeKey] || ({ meta: "", size: "", loaded: false })
+  readonly property var current: store[storeKey] || ({ meta: "", size: "", checks: "", loaded: false })
   readonly property string metaText: current.meta
   readonly property string sizeText: current.size
   readonly property bool loaded: current.loaded
@@ -74,13 +77,40 @@ Panel {
   function put(key, patch) {
     var next = ({})
     for (var k in store) next[k] = store[k]
-    var entry = next[key] || ({ meta: "", size: "", loaded: false })
+    var entry = next[key] || ({ meta: "", size: "", checks: "", loaded: false })
     next[key] = {
       meta: patch.meta !== undefined ? patch.meta : entry.meta,
       size: patch.size !== undefined ? patch.size : entry.size,
+      checks: patch.checks !== undefined ? patch.checks : entry.checks,
       loaded: patch.loaded !== undefined ? patch.loaded : entry.loaded
     }
     store = next
+  }
+
+  // commands: the markdown file the Commands tab shows; <root>/COMMANDS.md
+  // when empty.
+  readonly property string docFile: Model.docPath(setting("commands", ""), Quickshell.env("HOME"), projectsRoot)
+  readonly property string shownDocFile: docFile.indexOf(Quickshell.env("HOME") + "/") === 0
+    ? "~" + docFile.slice(Quickshell.env("HOME").length) : docFile
+  property string docText: ""
+  readonly property var docLines: Model.doc(docText)
+  // "projects" or "commands": which tab of the panel is showing.
+  property string tab: "projects"
+  function showTab(name) {
+    tab = name === "commands" ? "commands" : "projects"
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function editDoc() { Quickshell.execDetached(["omarchy-launch-editor", root.docFile]) }
+
+  // Read only while the panel is open; follows the file as it is edited.
+  FileView {
+    id: docView
+    path: root.opened ? root.docFile : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.docText = String(text()).slice(0, 200000)
+    onLoadFailed: root.docText = ""
   }
 
   onMachineListChanged: if (machine !== "" && machineList.indexOf(machine) === -1) machine = ""
@@ -93,7 +123,7 @@ Panel {
       root.localName = Model.validHost(name) ? name : ""
     }
   }
-  readonly property var groups: Model.parse(metaText + "\n" + sizeText)
+  readonly property var groups: Model.parse(metaText + "\n" + sizeText + "\n" + current.checks)
   readonly property var totals: Model.stats(groups, now)
 
   // ---- view
@@ -105,7 +135,7 @@ Panel {
   property var pointed: null
   readonly property var focused: pointed ? pointed
     : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
-  readonly property bool busy: metaProc.running || sizesProc.running
+  readonly property bool busy: metaProc.running || sizesProc.running || checksProc.running
   property bool forceSizes: false
 
   // Another machine or root is another set of projects.
@@ -171,6 +201,12 @@ Panel {
   // One glyph per row says where a project's history lives.
   readonly property var gitGlyphs: ({ remote: "\u{F12CC}", local: "\u{F02A2}", none: "\u{F09DF}" })
   function gitColor(state) { return state === "remote" ? blue : state === "local" ? orange : Qt.alpha(dim, 0.6) }
+  readonly property var checkGlyphs: ({ ok: "\u{F08A8}", findings: "\u{F0CF7}", failed: "\u{F161D}" })
+  function checkColor(state) { return state === "ok" ? green : state === "findings" ? yellow : orange }
+  function checkLabel(p) {
+    return p.check === "ok" ? strings.t("check.ok") : p.check === "failed" ? strings.t("check.failed")
+      : p.check === "findings" ? strings.tn("check.findings", p.findings).arg(root.fmt(p.findings)) : ""
+  }
   function gitLabel(state) {
     return state === "remote" ? strings.t("git.remote") : state === "local" ? strings.t("git.local") : strings.t("git.none")
   }
@@ -202,7 +238,7 @@ Panel {
 
   function scan(force) {
     if (force) root.forceNext = true
-    if (metaProc.running || sizesProc.running) {
+    if (metaProc.running || sizesProc.running || checksProc.running) {
       root.again = root.again || !!force || root.procKey !== root.storeKey
       return
     }
@@ -256,6 +292,21 @@ Panel {
     stdout: StdioCollector { id: sizesOut; waitForEnd: true }
     onExited: {
       if (sizesOut.text.trim() !== "") root.put(root.procKey, { size: sizesOut.text })
+      if (root.procHost === "" && (root.checkWords.length > 0 || /^C\t/m.test(metaOut.text))) checksProc.running = true
+      else root.scanDone()
+    }
+  }
+
+  // This machine only. Runs the check program on the projects that changed
+  // since their last check and reports them all; with no program set it
+  // clears what an earlier one left.
+  Process {
+    id: checksProc
+    command: [root.cli, "checks", root.procRoot].concat(root.checkWords)
+    stdout: StdioCollector { id: checksOut; waitForEnd: true }
+    onExited: {
+      // A line that says nothing still replaces the results the scan carried.
+      root.put(root.procKey, { checks: checksOut.text.trim() !== "" ? checksOut.text : "\n" })
       root.scanDone()
     }
   }
@@ -264,19 +315,51 @@ Panel {
     if (opened) {
       root.now = Date.now() / 1000
       root.cursor = -1
+      root.tab = "projects"
       root.scan(false)
       Qt.callLater(function() {
         if (!panel.loadedContent) return
         if (root.pendingFilter === "") panel.loadedContent.field.text = ""
         else root.applyPendingFilter()
         panel.loadedContent.forceActiveFocus()
+        panel.loadedContent.refocus()
       })
     } else {
       root.pointed = null
       root.dragProject = null
       root.dropTarget = null
       root.pendingMove = null
+      root.checkProject = null
+      root.checkOutput = ""
     }
+  }
+
+  // ---------------------------------------------------------------- check output
+
+  // The project whose check output is being read in the panel, and the text.
+  property var checkProject: null
+  property string checkOutput: ""
+  function showCheck(project) {
+    if (!project || !project.check || root.remote) return
+    if (checkReadProc.running) return
+    root.checkOutput = ""
+    root.checkProject = project
+    checkReadProc.command = [root.cli, "show-check", root.projectsRoot, project.group, project.name]
+    checkReadProc.running = true
+  }
+  function hideCheck() {
+    root.checkProject = null
+    root.checkOutput = ""
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function openCheck() {
+    var p = root.checkProject
+    if (p) Quickshell.execDetached([root.cli, "open-check", root.projectsRoot, p.group, p.name])
+  }
+  Process {
+    id: checkReadProc
+    stdout: StdioCollector { id: checkReadOut; waitForEnd: true }
+    onExited: if (root.checkProject) root.checkOutput = Model.checkText(checkReadOut.text)
   }
 
   // ---------------------------------------------------------------- actions
@@ -293,12 +376,17 @@ Panel {
       root.close()
       return
     }
+    // Read in the panel, which stays open for it.
+    if (how === "check") { root.showCheck(project); return }
     var dir = root.projectsRoot + "/" + project.path
     if (how === "readme") {
       // The default program for markdown files; see bin/open-markdown for
       // why this is not xdg-open.
       if (!project.readme) return
       Quickshell.execDetached([root.markdownOpener, dir + "/" + project.readme])
+    } else if (how === "page") {
+      if (!project.page) return
+      Quickshell.execDetached(["xdg-open", dir + "/" + project.page])
     } else if (how === "files") Quickshell.execDetached(["xdg-open", dir])
     else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
     else Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + dir])
@@ -438,6 +526,27 @@ Panel {
       root.open()
       return "ok"
     }
+    // Open on the Commands tab: `omarchy-shell herremig.projects commands`.
+    function commands(): void {
+      root.open()
+      root.tab = "commands"
+      Qt.callLater(function() { root.showTab("commands") })
+    }
+    // Open on what the check program said about a project:
+    // `omarchy-shell herremig.projects check personal/notes`.
+    function check(path: string): string {
+      for (var i = 0; i < root.groups.length; i++) {
+        var list = root.groups[i].projects
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].path !== path) continue
+          if (!list[j].check || root.remote) return "no check for that"
+          root.open()
+          root.showCheck(list[j])
+          return "ok"
+        }
+      }
+      return "no such project"
+    }
     // Open with the filter filled in: `omarchy-shell herremig.projects find api`.
     function find(text: string): void {
       root.open()
@@ -568,7 +677,7 @@ Panel {
     onIsCursorChanged: if (isCursor) root.reveal(row)
 
     RowLayout {
-      // Above the row's own mouse area, so the README icon gets its clicks;
+      // Above the row's own mouse area, so the README and page icons get their clicks;
       // the texts take none and let the row have the rest.
       z: 1
       anchors.fill: parent
@@ -630,6 +739,68 @@ Panel {
           cursorShape: Qt.PointingHandCursor
           onContainsMouseChanged: if (containsMouse) root.pointed = row.project
           onClicked: root.launch(row.project, "readme")
+        }
+      }
+      // Opens the project's index.html in the default browser.
+      Item {
+        visible: !root.remote && root.shown.cols.page
+        Layout.preferredWidth: root.sp(22)
+        Layout.fillHeight: true
+        PlainText {
+          anchors.centerIn: parent
+          visible: row.project.page !== ""
+          text: "\u{F059F}"
+          color: pageMouse.containsMouse ? root.accent : root.dim
+          font.pixelSize: root.fs(Style.font.title)
+        }
+        Rectangle {
+          anchors.centerIn: parent
+          width: parent.width
+          height: width
+          radius: Style.cornerRadius
+          color: pageMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
+          z: -1
+        }
+        MouseArea {
+          id: pageMouse
+          anchors.fill: parent
+          enabled: row.project.page !== ""
+          visible: enabled
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
+          onClicked: root.launch(row.project, "page")
+        }
+      }
+      // What the check program made of the project; opens what it printed.
+      Item {
+        visible: !root.remote && root.shown.cols.check
+        Layout.preferredWidth: root.sp(22)
+        Layout.fillHeight: true
+        PlainText {
+          anchors.centerIn: parent
+          visible: row.project.check !== ""
+          text: root.checkGlyphs[row.project.check] || ""
+          color: checkMouse.containsMouse ? root.accent : root.checkColor(row.project.check)
+          font.pixelSize: root.fs(Style.font.title)
+        }
+        Rectangle {
+          anchors.centerIn: parent
+          width: parent.width
+          height: width
+          radius: Style.cornerRadius
+          color: checkMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
+          z: -1
+        }
+        MouseArea {
+          id: checkMouse
+          anchors.fill: parent
+          enabled: row.project.check !== ""
+          visible: enabled
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
+          onClicked: root.launch(row.project, "check")
         }
       }
       PlainText {
@@ -736,9 +907,17 @@ Panel {
       anchors.fill: parent
       property alias field: field
       readonly property real gap: root.sp(12)
+      readonly property bool onCommands: root.tab === "commands"
       implicitHeight: head.implicitHeight + gap
-        + (root.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + root.sp(24))
+        + (onCommands ? Math.max(docColumn.implicitHeight, root.sp(160))
+          : root.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + root.sp(24))
         + gap + footer.height
+
+      // The keyboard goes to whichever tab is showing.
+      function refocus() {
+        if (onCommands) docScroll.forceActiveFocus()
+        else field.forceActiveFocus()
+      }
 
       // The machine button under a point of the panel, or null.
       function machineAt(point) {
@@ -767,13 +946,35 @@ Panel {
         anchors.right: parent.right
         spacing: body.gap
 
+        // One line: the tabs, then the machines, then what there is to say
+        // about the one showing. Something always fills the rest of the
+        // line, so the buttons keep their places from tab to tab.
         RowLayout {
           id: machineRow
-          visible: root.machineList.length > 0
+          readonly property bool machines: root.machineList.length > 0 && !body.onCommands
           width: parent.width
           spacing: root.sp(8)
 
           Pill {
+            text: strings.t("tab.projects")
+            selected: !body.onCommands
+            onClicked: root.showTab("projects")
+          }
+          Pill {
+            text: strings.t("tab.commands")
+            selected: body.onCommands
+            onClicked: root.showTab("commands")
+          }
+          Rectangle {
+            visible: machineRow.machines
+            Layout.leftMargin: root.sp(6)
+            Layout.rightMargin: root.sp(6)
+            implicitWidth: Math.max(1, root.sp(1))
+            implicitHeight: root.sp(18)
+            color: Qt.alpha(root.foreground, 0.25)
+          }
+          Pill {
+            visible: machineRow.machines
             machineKey: ""
             text: root.machineLabel("")
             selected: root.machine === ""
@@ -783,6 +984,7 @@ Panel {
             model: root.machineList
             delegate: Pill {
               required property string modelData
+              visible: machineRow.machines
               machineKey: modelData
               text: modelData
               selected: root.machine === modelData
@@ -790,6 +992,21 @@ Panel {
             }
           }
           PlainText {
+            visible: body.onCommands
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideMiddle
+            text: root.shownDocFile
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          Pill {
+            visible: body.onCommands
+            text: strings.t("commands.edit")
+            onClicked: root.editDoc()
+          }
+          PlainText {
+            visible: !body.onCommands
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
@@ -808,6 +1025,7 @@ Panel {
         }
 
         RowLayout {
+          visible: !body.onCommands
           width: parent.width
           spacing: root.sp(10)
 
@@ -843,6 +1061,7 @@ Panel {
         }
 
         RowLayout {
+          visible: !body.onCommands
           width: parent.width
           spacing: root.sp(8)
 
@@ -868,6 +1087,18 @@ Panel {
             }
             Keys.priority: Keys.BeforeItem
             Keys.onPressed: function(event) {
+              if (root.checkProject) {
+                // Reading a check's output: only its own keys get through.
+                if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                  || (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier))) root.hideCheck()
+                else if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) root.openCheck()
+                else if (event.key === Qt.Key_Down) checkScroll.scrollBy(root.sp(40))
+                else if (event.key === Qt.Key_Up) checkScroll.scrollBy(-root.sp(40))
+                else if (event.key === Qt.Key_PageDown) checkScroll.scrollBy(checkScroll.height * 0.9)
+                else if (event.key === Qt.Key_PageUp) checkScroll.scrollBy(-checkScroll.height * 0.9)
+                event.accepted = true
+                return
+              }
               if (root.pendingMove) {
                 // Only an answer to the question gets through.
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.confirmMove()
@@ -877,6 +1108,7 @@ Panel {
               }
               if (event.key === Qt.Key_Down) root.move(1)
               else if (event.key === Qt.Key_Up) root.move(-1)
+              else if (event.key === Qt.Key_F1) root.showTab("commands")
               else if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(1)
               else if (event.key === Qt.Key_Backtab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(-1)
               else if (event.key === Qt.Key_Tab) root.jumpGroup(1)
@@ -888,6 +1120,8 @@ Panel {
                 else root.close()
               } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
               else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
+              else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "page")
+              else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "check")
               else return
               event.accepted = true
             }
@@ -923,7 +1157,7 @@ Panel {
 
       PlainText {
         id: message
-        visible: root.shown.groups.length === 0
+        visible: root.shown.groups.length === 0 && !body.onCommands
         anchors.top: head.bottom
         anchors.topMargin: body.gap + root.sp(12)
         anchors.horizontalCenter: parent.horizontalCenter
@@ -936,7 +1170,7 @@ Panel {
       // Scrolls both ways when the groups outgrow the screen.
       Flickable {
         id: scroll
-        visible: root.shown.groups.length > 0
+        visible: root.shown.groups.length > 0 && !body.onCommands
         anchors.top: head.bottom
         anchors.topMargin: body.gap
         anchors.left: parent.left
@@ -1143,6 +1377,195 @@ Panel {
         }
       }
 
+      // What the check program printed for one project, read in place.
+      Rectangle {
+        visible: root.checkProject !== null
+        z: 30
+        anchors.fill: parent
+        color: Qt.alpha(Commons.Color.popups.background, 0.88)
+        MouseArea {
+          anchors.fill: parent
+          hoverEnabled: true
+          acceptedButtons: Qt.AllButtons
+          onWheel: function(wheel) { wheel.accepted = true }
+          onClicked: root.hideCheck()
+        }
+
+        Rectangle {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - root.sp(24), root.sp(900))
+          height: Math.min(parent.height - root.sp(24), checkCard.implicitHeight + root.sp(36))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: Math.max(1, root.sp(1))
+          border.color: Qt.alpha(root.checkColor(checkCard.p.check), 0.8)
+          // Clicks on the card stay on it.
+          MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+
+          ColumnLayout {
+            id: checkCard
+            anchors.fill: parent
+            anchors.margins: root.sp(18)
+            spacing: root.sp(10)
+            readonly property var p: root.checkProject || ({ path: "", check: "", findings: 0 })
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: root.sp(10)
+              PlainText {
+                text: root.checkGlyphs[checkCard.p.check] || ""
+                color: root.checkColor(checkCard.p.check)
+                font.pixelSize: root.fs(Style.font.title)
+              }
+              PlainText {
+                text: checkCard.p.path
+                font.pixelSize: root.fs(Style.font.subtitle)
+                font.bold: true
+                elide: Text.ElideMiddle
+                Layout.fillWidth: true
+              }
+              PlainText {
+                text: root.checkLabel(checkCard.p)
+                color: root.checkColor(checkCard.p.check)
+                font.pixelSize: root.fs(Style.font.bodySmall)
+              }
+            }
+            Flickable {
+              id: checkScroll
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              implicitHeight: checkBody.implicitHeight
+              contentWidth: width
+              contentHeight: checkBody.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              interactive: contentHeight > height
+              function scrollBy(delta) {
+                contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), contentY + delta))
+              }
+              WheelScroll { flickable: checkScroll }
+              PlainText {
+                id: checkBody
+                width: checkScroll.width
+                wrapMode: Text.Wrap
+                text: root.checkOutput !== "" ? root.checkOutput : checkReadProc.running ? "" : strings.t("check.none")
+                color: root.checkOutput !== "" ? root.foreground : root.dim
+              }
+            }
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: root.sp(8)
+              Pill { text: strings.t("check.close"); selected: true; onClicked: root.hideCheck() }
+              Pill { text: strings.t("check.open"); onClicked: root.openCheck() }
+              PlainText {
+                Layout.fillWidth: true
+                leftPadding: root.sp(8)
+                color: root.dim
+                font.pixelSize: root.fs(Style.font.caption)
+                elide: Text.ElideRight
+                text: strings.t("check.keys")
+              }
+            }
+          }
+        }
+      }
+
+      // The Commands tab: the user's own notes on the commands they have,
+      // read from a markdown file and drawn as plain text.
+      Flickable {
+        id: docScroll
+        visible: body.onCommands
+        anchors.top: head.bottom
+        anchors.topMargin: body.gap
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: footer.top
+        anchors.bottomMargin: body.gap
+        contentWidth: width
+        contentHeight: docColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+
+        WheelScroll { flickable: docScroll }
+
+        function scrollBy(delta) {
+          contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), contentY + delta))
+        }
+        Keys.onPressed: function(event) {
+          if (event.key === Qt.Key_Escape || event.key === Qt.Key_F1) root.showTab("projects")
+          else if (event.key === Qt.Key_Down) scrollBy(root.sp(40))
+          else if (event.key === Qt.Key_Up) scrollBy(-root.sp(40))
+          else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space) scrollBy(height * 0.9)
+          else if (event.key === Qt.Key_PageUp) scrollBy(-height * 0.9)
+          else if (event.key === Qt.Key_Home) contentY = 0
+          else if (event.key === Qt.Key_End) scrollBy(contentHeight)
+          else if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) root.editDoc()
+          else return
+          event.accepted = true
+        }
+
+        Column {
+          id: docColumn
+          width: Math.min(docScroll.width, root.sp(1100))
+          spacing: root.sp(4)
+
+          PlainText {
+            visible: root.docLines.length === 0
+            width: parent.width
+            topPadding: root.sp(24)
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: strings.t("commands.empty").arg(root.shownDocFile)
+            color: root.dim
+          }
+
+          Repeater {
+            model: root.docLines
+
+            delegate: Item {
+              id: docLine
+              required property var modelData
+              readonly property string kind: modelData.kind
+              readonly property bool isItem: kind === "item"
+              width: docColumn.width
+              implicitHeight: kind === "gap" ? root.sp(8)
+                : Math.max(docTerm.visible ? docTerm.implicitHeight : 0, docBody.implicitHeight)
+                  + (kind === "code" ? 0 : kind === "title" || kind === "heading" ? root.sp(8) : root.sp(2))
+
+              // A fenced block reads as one slab.
+              Rectangle {
+                visible: docLine.kind === "code"
+                anchors.fill: parent
+                anchors.topMargin: -docColumn.spacing
+                color: Qt.alpha(root.foreground, 0.07)
+              }
+              PlainText {
+                id: docTerm
+                visible: docLine.isItem
+                x: root.sp(6)
+                width: docLine.modelData.term !== "" ? Math.max(implicitWidth, root.sp(190)) : implicitWidth
+                text: docLine.modelData.term !== "" ? docLine.modelData.term : "\u2022"
+                color: docLine.modelData.term !== "" ? root.accent : root.dim
+                font.bold: docLine.modelData.term !== ""
+              }
+              PlainText {
+                id: docBody
+                x: docLine.isItem ? docTerm.x + docTerm.width + root.sp(12) : docLine.kind === "code" ? root.sp(12) : 0
+                width: parent.width - x
+                wrapMode: docLine.kind === "code" ? Text.NoWrap : Text.Wrap
+                elide: docLine.kind === "code" ? Text.ElideRight : Text.ElideNone
+                text: docLine.modelData.text
+                color: docLine.kind === "title" ? root.accent : docLine.kind === "code" ? root.green : root.foreground
+                font.bold: docLine.kind === "title" || docLine.kind === "heading"
+                font.pixelSize: root.fs(docLine.kind === "title" ? Style.font.title
+                  : docLine.kind === "heading" ? Style.font.subtitle : Style.font.body)
+              }
+            }
+          }
+        }
+      }
+
       // What the pointer or the keyboard is on; the keys when on nothing.
       Item {
         id: footer
@@ -1155,7 +1578,7 @@ Panel {
         // What the git glyph on each row means, with how many there are.
         Row {
           id: legend
-          visible: !root.focused
+          visible: !root.focused && !body.onCommands
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           spacing: root.sp(14)
@@ -1183,7 +1606,17 @@ Panel {
         }
 
         PlainText {
-          visible: !root.focused
+          visible: body.onCommands
+          anchors.verticalCenter: parent.verticalCenter
+          width: parent.width
+          text: strings.t("hint.commands")
+          color: root.dim
+          font.pixelSize: root.fs(Style.font.caption)
+          elide: Text.ElideRight
+        }
+
+        PlainText {
+          visible: !root.focused && !body.onCommands
           anchors.verticalCenter: parent.verticalCenter
           width: parent.width - legend.width - root.sp(16)
           text: root.remote ? strings.t("hint.remote") : root.machineList.length > 0 ? strings.t("hint.machines") : strings.t("hint")
@@ -1193,7 +1626,7 @@ Panel {
         }
 
         Row {
-          visible: !!root.focused
+          visible: !!root.focused && !body.onCommands
           anchors.verticalCenter: parent.verticalCenter
           spacing: root.sp(14)
           readonly property var p: root.focused || ({})
@@ -1231,6 +1664,12 @@ Panel {
             text: parent.p.ahead > 0 ? strings.tn("detail.ahead", parent.p.ahead).arg(root.fmt(parent.p.ahead))
               : parent.p.ahead < 0 && parent.p.gitState === "remote" ? strings.t("detail.noUpstream") : ""
             color: parent.p.ahead > 0 ? root.blue : root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+          }
+          PlainText {
+            visible: !!parent.p.check
+            text: root.checkLabel(parent.p)
+            color: root.checkColor(parent.p.check)
             font.pixelSize: root.fs(Style.font.bodySmall)
           }
           PlainText {

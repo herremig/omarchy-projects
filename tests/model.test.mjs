@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, MAX_PROJECTS };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -25,7 +25,7 @@ test("parses groups, projects and sizes; a later size wins", () => {
   assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
   const api = g[2].projects.find(p => p.name === "api");
   assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
-    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", gitState: "remote", sizeKb: 4096 });
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", page: "", gitState: "remote", sizeKb: 4096, check: "", findings: 0 });
   assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
 });
 
@@ -183,12 +183,22 @@ test("readme: only a README.md file name is kept", () => {
   assert.equal(M.parse(P("work", "old"))[0].projects[0].readme, "");
 });
 
+test("page: only index.html is kept, and older lines have none", () => {
+  const pg = extra => M.parse(P("work", "x") + extra)[0].projects[0];
+  assert.equal(pg("\tREADME.md\t1\tindex.html").page, "index.html");
+  assert.equal(pg("\t\t1\tindex.html").gitState, "remote");
+  for (const bad of ["../index.html", "index.html/..", "run.sh", "Index.html x", ""]) assert.equal(pg("\t\t0\t" + bad).page, "", bad);
+  assert.equal(pg("\tREADME.md\t1").page, "");
+  assert.equal(M.parse(P("work", "x") + "\t\t0\tindex.html\textra").length, 0);
+});
+
 test("columns are kept only for details some shown project has", () => {
   const g = M.parse(sample);
-  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, branch: true, dirty: true, ahead: true, behind: false });
-  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, branch: false, dirty: false, ahead: false, behind: false });
+  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
+  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
+  assert.equal(M.view(M.parse(P("w", "x") + "\t\t0\tindex.html"), {}).cols.page, true);
 });
 
 test("git state: remote, local only, or none", () => {
@@ -204,4 +214,55 @@ test("git state: remote, local only, or none", () => {
   assert.deepEqual(names(M.view(g, { filter: "git-local" })), ["w:b"]);
   assert.deepEqual(names(M.view(g, { filter: "no-git" })), ["w:c"]);
   assert.deepEqual(names(M.view(g, { filter: "git-remote" })), ["w:a"]);
+});
+
+test("commands file: the setting, or COMMANDS.md under the root", () => {
+  assert.equal(M.docPath("", "/home/u", "/home/u/Projects"), "/home/u/Projects/COMMANDS.md");
+  assert.equal(M.docPath("~/notes/cmd.md", "/home/u", "/r"), "/home/u/notes/cmd.md");
+  assert.equal(M.docPath("/etc/cmd.md", "/home/u", "/r"), "/etc/cmd.md");
+  for (const bad of ["relative.md", "/a\nb", 7, "/" + "x".repeat(2000)]) assert.equal(M.docPath(bad, "/home/u", "/r"), "/r/COMMANDS.md");
+});
+
+test("commands doc: headings, bullets with a term, code, joined paragraphs", () => {
+  const d = M.doc("# Title\n\n\nIntro `one`\ncarries **on**.\n\n## Sub\n- `create-project` — Makes [one](http://x)\n  and more\n* plain bullet\n1. check-project - audits\n```bash\ncreate-project --list\n```\n\n");
+  assert.deepEqual(d.map(l => l.kind), ["title", "gap", "text", "gap", "heading", "item", "item", "item", "code"]);
+  assert.equal(d[2].text, "Intro one carries on.");
+  assert.deepEqual(d[5], { kind: "item", term: "create-project", text: "Makes one and more" });
+  assert.deepEqual(d[6], { kind: "item", term: "", text: "plain bullet" });
+  assert.deepEqual(d[7], { kind: "item", term: "check-project", text: "audits" });
+  assert.equal(d[8].text, "create-project --list");
+});
+
+test("commands doc: bounded, and markup stays text", () => {
+  assert.equal(M.doc("x\n\n".repeat(5000)).length <= 400, true);
+  assert.equal(M.doc("y".repeat(5000))[0].text.length, 400);
+  assert.equal(M.doc('<img src="http://x">\x07')[0].text, '<img src="http://x">');
+  assert.deepEqual(M.doc(""), []);
+  assert.deepEqual(M.doc(null), []);
+});
+
+test("checks: a C line sets the result, the last one wins, odd ones are dropped", () => {
+  const p = t => M.parse(sample + "\n" + t)[2].projects.find(x => x.name === "api");
+  assert.deepEqual([p("C\twork/api\tfindings\t4").check, p("C\twork/api\tfindings\t4").findings], ["findings", 4]);
+  assert.equal(p("C\twork/api\tfindings\t4\nC\twork/api\tok\t0").check, "ok");
+  assert.equal(p("C\twork/api\tfailed\t0").check, "failed");
+  for (const bad of ["C\twork/api\t<b>\t1", "C\twork/nope\tok\t0", "C\twork/api\tok", "C\twork/api\tok\t0\tx"]) assert.equal(p(bad).check, "", bad);
+  assert.equal(p("C\twork/api\tfindings\t99999999").findings, 9999);
+  const g = M.parse(sample + "\nC\twork/api\tfindings\t2");
+  assert.equal(M.view(g, {}).cols.check, true);
+  assert.deepEqual(names(M.view(g, { filter: "check-findings" })), ["work:api"]);
+});
+
+test("check command: a program and plain arguments, or nothing", () => {
+  assert.deepEqual(M.checkCommand("check-project --summary", "/home/u"), ["check-project", "--summary"]);
+  assert.deepEqual(M.checkCommand("  ~/bin/audit   --mode=fast ", "/home/u"), ["/home/u/bin/audit", "--mode=fast"]);
+  for (const bad of ["", "a; rm -rf x", "a $(b)", "a 'b c'", "-x y", "a `b`", "a b c d e f g h i", "a |b", null])
+    assert.deepEqual(M.checkCommand(bad, "/home/u"), [], String(bad));
+});
+
+test("check output: trimmed, bounded, and without control characters", () => {
+  assert.equal(M.checkText("\n\nchecked: 1\r\n   1  Missing\tX \x1b[31m<b>\n\n"), "checked: 1\n   1  Missing    X [31m<b>");
+  assert.equal(M.checkText("x\n".repeat(5000)).split("\n").length, 400);
+  assert.equal(M.checkText("y".repeat(9000)).length, 400);
+  assert.equal(M.checkText(null), "");
 });

@@ -2,7 +2,7 @@
 
 A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder, with the ones you worked on most recently at the top.
 
-![The Projects panel: stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, changes, age and size](docs/overview.png)
+![The Projects panel: stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, changes, age and size](docs/overview.png)
 
 It expects this layout, where the first folder is the group and the second is the project:
 
@@ -23,11 +23,13 @@ It expects this layout, where the first folder is the group and the second is th
   - an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), coloured by how fresh it is: today, this week, this month, or older;
   - where its git history lives: a cloud for a repository with a remote, the git mark for one that exists only on that machine, a faint dot for no git at all;
   - a markdown icon when it has a `README.md`; click it to read the file in your default markdown program;
+  - a globe icon when it has an `index.html` at its top; click it to open the page in your browser;
+  - a clipboard icon for the result of your check program, when you have set one (see [Checking projects](#checking-projects)); click it to read, in the panel, what the program said;
   - uncommitted (`●`) and unpushed (`↑`) counts;
   - how long ago it was worked on, and its size, with a thin bar comparing that size with your largest project.
 - **The footer** — a legend counting the projects with a remote, local-only and without git; and, for the project under the pointer or the keyboard cursor, the exact date, branch, git state, changes and size.
 
-Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too.
+Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too, and so do `check-ok`, `check-findings` and `check-failed`.
 
 ![Filtering the list by typing](docs/filter.png)
 
@@ -39,13 +41,42 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Open it in the file manager | Right click | `Shift+Enter` |
 | Open it in your editor | Middle click | `Ctrl+Enter` |
 | Open its `README.md` in your default markdown program | Click the README icon on the row | `Ctrl+O` |
+| Open its `index.html` in your browser | Click the globe icon on the row | `Ctrl+I` |
+| Read what the check program said about it | Click the clipboard icon on the row | `Ctrl+K` |
 | Move between projects | | `↑` `↓`, `Tab` for the next group |
+| Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |
 
 Sort by most recent, name or size with the buttons beside the filter.
 
 "Last worked on" is the newest file change in the project, leaving out `.git`, `node_modules`, virtualenvs and build caches, or the last commit when that is later. Sizes are measured in the background and reused for 15 minutes.
+
+## Commands tab
+
+The second tab is a page of your own notes: the commands you have for working with projects, and anything else worth having a click away. It shows `COMMANDS.md` from your projects folder, and follows the file as you edit it.
+
+```markdown
+# Commands
+
+## Projects
+- `create-project` — Creates a new project from my templates
+- `check-project` — Audits a project against my standards
+```
+
+Headings, paragraphs, bullets and fenced code blocks are shown; a bullet written as `command — what it does` lines the command up in its own column. The file is drawn as plain text: links, images and HTML in it are never loaded. `Edit` (or `Ctrl+E`) opens the file in your editor, `↑` `↓` scroll, and `F1` or `Esc` go back to the projects.
+
+## Checking projects
+
+If you have a program that audits a project, the panel can run it on every project on this machine and show the result on each row:
+
+```bash
+omarchy bar set herremig.projects checkCommand 'check-project --summary'
+```
+
+It is run as `<program> [arguments] <project-folder>`, without a shell. The row gets a green clipboard when the program printed a single line (its summary), a yellow one when it printed more (each further line counts as a finding), and an orange one when it exited with an error. Click the icon to read what it printed, there in the panel; `Open in editor` hands it to your default text program.
+
+A project is checked again only when something in it changed since its last check: a file edited, or anything added, removed or renamed, leaving out `.git`, `node_modules` and the other folders that don't count as work. Changing the command checks everything again. The program must only read: the panel runs it without asking.
 
 ## Install
 
@@ -60,6 +91,7 @@ It lands in the center of the bar. Move it with `omarchy bar move herremig.proje
 ```bash
 omarchy bar set herremig.projects root ~/code     # projects folder; empty for ~/Projects
 omarchy bar set herremig.projects zoom 1.3 --json # panel size; 1 is the shell's own text size
+omarchy bar set herremig.projects commands ~/notes/commands.md   # the Commands tab's file; empty for COMMANDS.md in the projects folder
 ```
 
 ## Other machines
@@ -98,6 +130,8 @@ It is run as `<program> <group>/<project> <from-machine> <to-machine>`, with thi
 ```bash
 omarchy-shell herremig.projects toggle     # open or close the panel
 omarchy-shell herremig.projects find api   # open it with the filter filled in
+omarchy-shell herremig.projects commands   # open it on the Commands tab
+omarchy-shell herremig.projects check work/api   # open it on what the check program said about a project
 omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
 omarchy-shell herremig.projects move work/api laptop   # ask to move a project; you confirm in the panel
 omarchy-shell herremig.projects refresh    # rescan projects and sizes

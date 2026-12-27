@@ -5,7 +5,16 @@
 #   projects-scan meta <root> [host]            groups, projects, activity, git
 #   projects-scan sizes <root> [max-age] [host] disk use; silent when the cache
 #                                               is younger than max-age seconds
-#   projects-scan cached <root> [host]          the last meta and sizes results
+#   projects-scan cached <root> [host]          the last meta, sizes and checks results
+#   projects-scan checks <root> [program [args...]]
+#                                               runs "<program> [args...] <project-folder>"
+#                                               for each project on this machine whose
+#                                               files changed since its last run, and
+#                                               reports every project's result
+#   projects-scan show-check <root> <group> <project>
+#                                               prints what the program printed for one
+#   projects-scan open-check <root> <group> <project>
+#                                               opens that in the default text program
 #
 # A remote root may start with ~/, which is the home folder over there. The
 # remote side is this same file piped to bash over SSH: nothing is installed
@@ -14,11 +23,16 @@
 #
 # Output is tab-separated lines:
 #   G <group>
-#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1>
+#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1> <page>
 #                                     readme is the README.md's file name, or empty;
+#                                     page is index.html when the project has one at its top, or empty;
 #                                     remote is whether the repository has any remote
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
+#   C <group>/<project> <ok|findings|failed> <findings>
+#                                     the check program's result: failed when it
+#                                     exited with an error; otherwise the lines it
+#                                     printed after the first count as findings
 #   T <epoch>                         when the scan was made
 #   X <reason>                        the host could not be reached, with what
 #                                     ssh said; what precedes is the last scan
@@ -42,6 +56,8 @@ use_cache() {
   key=$(printf '%s\t%s' "${2:-}" "$1" | md5sum | cut -c1-12)
   meta_cache="$cache_dir/meta-$key.tsv"
   sizes_cache="$cache_dir/sizes-$key.tsv"
+  checks_cache="$cache_dir/checks-$key.tsv"
+  checks_dir="$cache_dir/checks-$key"
 }
 
 # A host goes on ssh's command line: nothing that could read as an option.
@@ -63,12 +79,16 @@ limited() {
 
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
-# The newest modification time among a folder's files, as an epoch.
+# The newest modification time among a folder's files, as an epoch. With
+# "any" its folders count too: a folder's time moves when something in it is
+# added, removed or renamed, which no file's time shows.
 newest() {
+  local what=(-type f)
+  [[ ${2:-} == any ]] && what=(\( -type f -o -type d \))
   if find --version >/dev/null 2>&1; then
-    find "$1" \( "${skip[@]}" \) -prune -o -type f -printf '%T@\n' 2>/dev/null
+    find "$1" \( "${skip[@]}" \) -prune -o "${what[@]}" -printf '%T@\n' 2>/dev/null
   else
-    find "$1" \( "${skip[@]}" \) -prune -o -type f -exec stat -f %m {} + 2>/dev/null
+    find "$1" \( "${skip[@]}" \) -prune -o "${what[@]}" -exec stat -f %m {} + 2>/dev/null
   fi | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'
 }
 
@@ -120,14 +140,42 @@ one() {
     [[ -f $dir/$candidate ]] && { readme=$candidate; break; }
   done
 
-  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote"
+  local page=""
+  [[ -f $dir/index.html ]] && page=index.html
+
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page"
 }
 
 size() {
   local kb
   kb=$(du -sk "$1/$2/$3" 2>/dev/null | cut -f1)
   [[ $kb =~ ^[0-9]+$ ]] && printf 'S\t%s/%s\t%s\n' "$2" "$3" "$kb"
+}
+
+# Runs the check program on one project unless nothing in it changed since
+# the last run, and reports the result either way. What the program printed
+# is kept beside a stamp of what the project and the command were then.
+check() {
+  local group=$2 name=$3 dir="$1/$2/$3"
+  local out="$checks_dir/$2/$3.txt" stamp="$checks_dir/$2/$3.stamp"
+  local now was="" status="" lines state
+  now="$(newest "$dir" any) ${check_cmd[*]}"
+  [[ -f $out && -f $stamp ]] && { IFS= read -r was; IFS= read -r status; } <"$stamp"
+  if [[ $was != "$now" || ! $status =~ ^[0-9]+$ ]]; then
+    mkdir -p "$checks_dir/$group"
+    limited 60 "${check_cmd[@]}" "$dir" >"$out.new" 2>&1 </dev/null
+    status=$?
+    mv -f "$out.new" "$out"
+    printf '%s\n%s\n' "$now" "$status" >"$stamp"
+  fi
+  lines=$(grep -c '[^[:space:]]' "$out" 2>/dev/null)
+  [[ $lines =~ ^[0-9]+$ && $lines -gt 0 ]] || lines=1
+  if (( status != 0 )); then state=failed
+  elif (( lines > 1 )); then state=findings
+  else state=ok
+  fi
+  printf 'C\t%s/%s\t%s\t%s\n' "$group" "$name" "$state" "$((lines - 1))"
 }
 
 # Calls "$1 <root> <group> <project>" for every project, a few at a time.
@@ -223,7 +271,7 @@ meta() {
     cat "$meta_cache" 2>/dev/null
     [[ -n $host ]] && printf 'X\t%s\n' "$reason"
   fi
-  cat "$sizes_cache" 2>/dev/null
+  cat "$sizes_cache" "$checks_cache" 2>/dev/null
   return 0
 }
 
@@ -245,7 +293,35 @@ sizes() {
   cat "$sizes_cache"
 }
 
+checks() {
+  local root tmp
+  root=$(resolve "$1")
+  shift
+  check_cmd=("$@")
+  # No program, or one that is not installed: no results, old ones included.
+  if (( ${#check_cmd[@]} == 0 )) || ! command -v "${check_cmd[0]}" >/dev/null 2>&1 || [[ ! -d $root ]]; then
+    rm -f "$checks_cache"
+    return 0
+  fi
+  mkdir -p "$checks_dir"
+  tmp=$(mktemp "$cache_dir/checks.XXXXXX")
+  each_project check "$root" 6 >"$tmp"
+  mv -f "$tmp" "$checks_cache"
+  cat "$checks_cache"
+}
+
+# The kept output of one project's check: printed, or opened in the default
+# text program.
+kept_check() {
+  local how=$1 group=$2 name=$3
+  [[ -n $group && -n $name && $group != */* && $name != */* && $group != .* && $name != .* ]] || return 2
+  local file="$checks_dir/$group/$name.txt"
+  [[ -f $file ]] || return 1
+  if [[ $how == open ]]; then exec xdg-open "$file"; else head -c 65536 "$file"; fi
+}
+
 host=""
+root_arg=${2:-}
 case ${1:-} in
 meta | cached) host=${3:-} ;;
 sizes) host=${4:-} ;;
@@ -258,7 +334,10 @@ fi
 case ${1:-} in
 meta) use_cache "${2:-}" "$host" && meta "${2:-}" "$host" ;;
 sizes) use_cache "${2:-}" "$host" && sizes "${2:-}" "${3:-0}" "$host" ;;
-cached) use_cache "${2:-}" "$host" && cat "$meta_cache" "$sizes_cache" 2>/dev/null ;;
+cached) use_cache "${2:-}" "$host" && cat "$meta_cache" "$sizes_cache" "$checks_cache" 2>/dev/null ;;
+checks) use_cache "${2:-}" "" && shift 2 && checks "$root_arg" "$@" ;;
+show-check) use_cache "${2:-}" "" && kept_check show "${3:-}" "${4:-}" ;;
+open-check) use_cache "${2:-}" "" && kept_check open "${3:-}" "${4:-}" ;;
 remote-meta) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_meta "$root" ;;
 remote-sizes) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_sizes "$root" ;;
 *) echo "usage: projects-scan meta <root> [host] | sizes <root> [max-age] [host] | cached <root> [host]" >&2; exit 2 ;;
