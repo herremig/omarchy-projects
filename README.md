@@ -2,7 +2,7 @@
 
 A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder, with the ones you worked on most recently at the top.
 
-![The Projects panel: stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, changes, age and size](docs/overview.png)
+![The Projects panel: the Projects and Commands tabs, stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, check result, changes, age and size](docs/overview.png)
 
 It expects this layout, where the first folder is the group and the second is the project:
 
@@ -54,6 +54,8 @@ Sort by most recent, name or size with the buttons beside the filter.
 
 ## Commands tab
 
+![The Commands tab: headings, commands lined up beside what they do, and code blocks](docs/commands.png)
+
 The second tab is a page of your own notes: the commands you have for working with projects, and anything else worth having a click away. It shows `COMMANDS.md` from your projects folder, and follows the file as you edit it.
 
 ```markdown
@@ -73,6 +75,8 @@ If you have a program that audits a project, the panel can run it on every proje
 ```bash
 omarchy bar set herremig.projects checkCommand 'check-project --summary'
 ```
+
+![A project's check output, read in the panel](docs/check.png)
 
 It is run as `<program> [arguments] <project-folder>`, without a shell. The row gets a green clipboard when the program printed a single line (its summary), a yellow one when it printed more (each further line counts as a finding), and an orange one when it exited with an error. Click the icon to read what it printed, there in the panel; `Open in editor` hands it to your default text program.
 
