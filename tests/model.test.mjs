@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, MAX_PROJECTS };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -265,4 +265,16 @@ test("check output: trimmed, bounded, and without control characters", () => {
   assert.equal(M.checkText("x\n".repeat(5000)).split("\n").length, 400);
   assert.equal(M.checkText("y".repeat(9000)).length, 400);
   assert.equal(M.checkText(null), "");
+});
+
+test("archive: a plain absolute folder, and arguments that never meet a shell", () => {
+  assert.equal(M.archiveRoot("/mnt/storage/Projects/", "/home/u"), "/mnt/storage/Projects");
+  assert.equal(M.archiveRoot("~/Archive", "/home/u"), "/home/u/Archive");
+  for (const bad of ["", "relative", "/a/../b", "/a/$(id)", "/a;b", "/a\nb", "/", null]) assert.equal(M.archiveRoot(bad, "/home/u"), "", String(bad));
+  const a = M.archiveArgs("/p/bin/project-archive", "/home/u/Projects", "work/api", "/mnt/a", { ok: "$(id)" });
+  assert.deepEqual(a.slice(7), ["/p/bin/project-archive", "/home/u/Projects", "work/api", "/mnt/a"]);
+  assert.equal(a[2], M.MOVE_SCRIPT);
+  assert.equal(a[4], "$(id)");
+  assert.equal(M.archiveArgs("/p/x", "/r", "work/$(id)", "/mnt/a"), null);
+  assert.equal(M.archiveArgs("/p/x", "/r", "work/api", ""), null);
 });

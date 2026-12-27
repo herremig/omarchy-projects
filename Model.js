@@ -364,6 +364,23 @@ function moveProgram(value, home) {
   return /^[A-Za-z0-9_\/][A-Za-z0-9._\/-]{0,255}$/.test(v) ? v : ""
 }
 
+// The `archiveRoot` setting: the folder archived projects are zipped into;
+// an absolute path, or one under ~/. Empty when unfit.
+function archiveRoot(value, home) {
+  var v = String(value || "").trim()
+  if (v.indexOf("~/") === 0 && home) v = home + v.slice(1)
+  return /^\/[A-Za-z0-9._\/ -]{1,255}$/.test(v) && !/(^|\/)\.\.?(\/|$)/.test(v) ? v.replace(/\/+$/, "") : ""
+}
+
+// What to run in a terminal to archive a project, as an argument list, or
+// null when any part is unfit. `program` is bin/project-archive.
+function archiveArgs(program, root, path, archive, messages) {
+  if (!program || !root || !archive || !movable(path)) return null
+  var m = messages || {}
+  return ["bash", "-c", MOVE_SCRIPT, "archive", String(m.ok || "Archived."), String(m.failed || "The archive did not finish"),
+    String(m.key || "Press any key to close"), program, root, path, archive]
+}
+
 // Runs "$@" after three messages, says how it went, and waits for a key.
 var MOVE_SCRIPT = 'ok=$1; failed=$2; key=$3; shift 3; "$@"; s=$?; echo; '
   + 'if [ "$s" -eq 0 ]; then printf "%s\\n" "$ok"; else printf "%s (%s)\\n" "$failed" "$s"; fi; '

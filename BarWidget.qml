@@ -48,6 +48,13 @@ Panel {
   // checkCommand: a program run as `<program> [args...] <project-folder>` for
   // each project here whose files changed since its last run.
   readonly property var checkWords: Model.checkCommand(setting("checkCommand", ""), Quickshell.env("HOME"))
+  // archiveRoot: the folder a project is zipped into when archived, as
+  // <archiveRoot>/<group>/<project>.zip. Archiving is off when empty.
+  readonly property string archiveRoot: Model.archiveRoot(setting("archiveRoot", ""), Quickshell.env("HOME"))
+  readonly property bool canArchive: archiveRoot !== ""
+  readonly property string archiver: Qt.resolvedUrl("bin/project-archive").toString().replace(/^file:\/\//, "")
+  // What a drop on the Archive button is called where a machine would be.
+  readonly property string archiveKey: "@archive"
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
@@ -433,18 +440,21 @@ Panel {
   property var pendingMove: null
 
   function machineLabel(key) {
-    return key === "" ? (root.localName !== "" ? root.localName : strings.t("machine.local")) : key
+    return key === root.archiveKey ? strings.t("archive.label") : key === "" ? (root.localName !== "" ? root.localName : strings.t("machine.local")) : key
   }
 
   function dragMove(project, point) {
     root.dragProject = project
     root.dragPos = point
     var over = panel.loadedContent ? panel.loadedContent.machineAt(point) : null
-    root.dropTarget = over !== null && Model.canMove(root.machine, over) ? over : null
+    root.dropTarget = over === null ? null
+      : over === root.archiveKey ? (root.canArchive && !root.remote ? over : null)
+      : root.canDrag && Model.canMove(root.machine, over) ? over : null
   }
 
   function dragEnd() {
-    if (root.dragProject && root.dropTarget !== null)
+    if (root.dragProject && root.dropTarget === root.archiveKey) root.askArchive(root.dragProject.path)
+    else if (root.dragProject && root.dropTarget !== null)
       root.askMove(root.dragProject.path, root.machine, root.dropTarget)
     root.dragProject = null
     root.dropTarget = null
@@ -458,12 +468,22 @@ Panel {
     return true
   }
 
+  // Archiving is for this machine's projects, and asks like a move does.
+  function askArchive(path) {
+    if (!root.canArchive || root.remote || !Model.movable(path)) return false
+    root.pendingMove = { path: path, from: "", to: root.archiveKey }
+    return true
+  }
+
   // The move runs in a terminal, where its progress and any error show.
   function confirmMove() {
     var m = root.pendingMove
     root.pendingMove = null
     if (!m) return
-    var args = Model.moveArgs(root.moveProgram, m.path, m.from, m.to, root.localName,
+    var args = m.to === root.archiveKey
+      ? Model.archiveArgs(root.archiver, root.projectsRoot, m.path, root.archiveRoot,
+        { ok: strings.t("archive.done"), failed: strings.t("archive.failed"), key: strings.t("move.key") })
+      : Model.moveArgs(root.moveProgram, m.path, m.from, m.to, root.localName,
       { ok: strings.t("move.done"), failed: strings.t("move.failed"), key: strings.t("move.key") })
     if (!args) return
     Quickshell.execDetached(["omarchy-launch-terminal", "--"].concat(args))
@@ -523,6 +543,16 @@ Panel {
       var target = to === root.localName ? "" : to
       if (!root.canDrag) return "no move command set"
       if (!root.askMove(path, root.machine, target)) return "cannot move that"
+      root.open()
+      return "ok"
+    }
+    // Ask to archive one of this machine's projects:
+    // `omarchy-shell herremig.projects archive personal/old-notes`. Opens the
+    // panel on its confirmation; nothing happens until that is answered.
+    function archive(path: string): string {
+      if (!root.canArchive) return "no archive folder set"
+      root.machine = ""
+      if (!root.askArchive(path)) return "cannot archive that"
       root.open()
       return "ok"
     }
@@ -635,7 +665,8 @@ Panel {
     property bool selected: false
     // For a machine button: the machine it stands for, "" being this one.
     property var machineKey: null
-    readonly property bool dropOk: machineKey !== null && root.dragProject !== null && Model.canMove(root.machine, machineKey)
+    readonly property bool dropOk: machineKey !== null && root.dragProject !== null
+      && (machineKey === root.archiveKey ? root.canArchive && !root.remote : root.canDrag && Model.canMove(root.machine, machineKey))
     readonly property bool dropHot: dropOk && root.dropTarget === machineKey
     signal clicked()
     implicitWidth: pillText.implicitWidth + root.sp(20)
@@ -668,7 +699,7 @@ Panel {
     readonly property var project: modelData
     readonly property bool isCursor: root.cursor === project.flat
     readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
-    readonly property bool movable: root.canDrag && Model.movable(project.path)
+    readonly property bool movable: (root.canDrag || (root.canArchive && !root.remote)) && Model.movable(project.path)
 
     width: parent ? parent.width : 0
     height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
@@ -991,6 +1022,14 @@ Panel {
               onClicked: { root.machine = modelData; field.forceActiveFocus() }
             }
           }
+          // Drop a project here to archive it; a click archives the one the
+          // keyboard is on.
+          Pill {
+            visible: root.canArchive && !root.remote && !body.onCommands
+            machineKey: root.archiveKey
+            text: "\u{F003C} " + strings.t("archive.label")
+            onClicked: { if (root.focused) root.askArchive(root.focused.path); field.forceActiveFocus() }
+          }
           PlainText {
             visible: body.onCommands
             Layout.fillWidth: true
@@ -1013,7 +1052,8 @@ Panel {
             font.pixelSize: root.fs(Style.font.bodySmall)
             color: root.scanInfo.offline ? root.orange : root.dim
             text: root.dragProject ? strings.t("drag.hint")
-              : !root.remote ? (root.canDrag ? strings.t("hint.drag") : "")
+              : !root.remote ? (root.canDrag && root.canArchive ? strings.t("hint.drag.both") : root.canDrag ? strings.t("hint.drag")
+                : root.canArchive ? strings.t("hint.drag.archive") : "")
               : root.scanInfo.offline && root.scanInfo.scannedAt > 0
                 ? (root.scanInfo.reason !== ""
                   ? strings.t("remote.stale.why").arg(root.machine).arg(root.scanInfo.reason).arg(root.dateText(root.scanInfo.scannedAt))
@@ -1122,6 +1162,7 @@ Panel {
               else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
               else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "page")
               else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "check")
+              else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.focused) root.askArchive(root.focused.path) }
               else return
               event.accepted = true
             }
@@ -1346,31 +1387,34 @@ Panel {
             width: parent.width - root.sp(36)
             spacing: root.sp(10)
             readonly property var m: root.pendingMove || ({ path: "", from: "", to: "" })
+            readonly property bool archive: m.to === root.archiveKey
 
             PlainText {
               width: parent.width
               wrapMode: Text.WordWrap
               font.pixelSize: root.fs(Style.font.subtitle)
               font.bold: true
-              text: strings.t("move.title").arg(ask.m.path).arg(root.machineLabel(ask.m.from)).arg(root.machineLabel(ask.m.to))
+              text: ask.archive ? strings.t("archive.title").arg(ask.m.path)
+                : strings.t("move.title").arg(ask.m.path).arg(root.machineLabel(ask.m.from)).arg(root.machineLabel(ask.m.to))
             }
             PlainText {
               width: parent.width
               wrapMode: Text.WordWrap
               color: root.dim
               font.pixelSize: root.fs(Style.font.bodySmall)
-              text: strings.t("move.body").arg(root.machineLabel(ask.m.from))
+              text: ask.archive ? strings.t("archive.body").arg(root.archiveRoot + "/" + ask.m.path + ".zip")
+                : strings.t("move.body").arg(root.machineLabel(ask.m.from))
             }
             Row {
               spacing: root.sp(8)
-              Pill { text: strings.t("move.confirm"); selected: true; onClicked: { root.confirmMove() } }
+              Pill { text: ask.archive ? strings.t("archive.confirm") : strings.t("move.confirm"); selected: true; onClicked: { root.confirmMove() } }
               Pill { text: strings.t("move.cancel"); onClicked: { root.pendingMove = null; field.forceActiveFocus() } }
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
                 leftPadding: root.sp(8)
                 color: root.dim
                 font.pixelSize: root.fs(Style.font.caption)
-                text: strings.t("move.keys")
+                text: ask.archive ? strings.t("archive.keys") : strings.t("move.keys")
               }
             }
           }

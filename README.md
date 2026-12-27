@@ -45,6 +45,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Read what the check program said about it | Click the clipboard icon on the row | `Ctrl+K` |
 | Move between projects | | `↑` `↓`, `Tab` for the next group |
 | Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
+| Archive it (see [Archiving a project](#archiving-a-project)) | Drag it onto `Archive` | `Ctrl+Delete` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |
 
@@ -129,6 +130,22 @@ It is run as `<program> <group>/<project> <from-machine> <to-machine>`, with thi
 - Only projects whose group and name are plain (letters, digits, dot, dash, underscore) can be dragged.
 - What "move" means, and how safe it is, is up to your program. Make it copy and verify before it removes anything.
 
+## Archiving a project
+
+A project you are done with can be zipped away to another folder, such as one on a second drive:
+
+```bash
+omarchy bar set herremig.projects archiveRoot /mnt/storage/Projects
+```
+
+With that set, an `Archive` button appears at the top of the panel. Drag a project onto it, or select a project with the keyboard and press `Ctrl+Delete` (or click `Archive`). The panel asks first; the archive then runs in a terminal.
+
+- `<projects>/<group>/<project>` becomes `<archiveRoot>/<group>/<project>.zip`, holding everything in the folder: hidden files, `.git`, empty folders, and symlinks as links.
+- The project folder is removed only after the zip is written in full, passes `zip`'s own test and holds as many entries as the folder. If anything is off, the project stays where it is.
+- An archive that already exists is never overwritten.
+- The archive folder must already exist, so a drive that is not connected is noticed rather than written around.
+- It is for this machine's projects, and needs `zip` and `unzip`. To bring a project back, unzip its archive into the group's folder.
+
 ## From the keyboard or a script
 
 ```bash
@@ -138,6 +155,7 @@ omarchy-shell herremig.projects commands   # open it on the Commands tab
 omarchy-shell herremig.projects check work/api   # open it on what the check program said about a project
 omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
 omarchy-shell herremig.projects move work/api laptop   # ask to move a project; you confirm in the panel
+omarchy-shell herremig.projects archive work/api   # ask to archive a project; you confirm in the panel
 omarchy-shell herremig.projects refresh    # rescan projects and sizes
 ```
 

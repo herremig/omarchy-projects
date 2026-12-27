@@ -94,4 +94,24 @@ cscan "$tmp/checker" >/dev/null
 [[ $(wc -l <"$COUNT") -eq 8 ]]
 [[ -z $(cscan) ]]
 ! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
+# archive: zipped, checked, then removed; anything doubtful leaves the project.
+arch() { "$here/bin/project-archive" "$tmp/root" "$@" 2>&1; }
+p="$tmp/root/work/old"
+mkdir -p "$p/.git/objects" "$p/empty dir" "$p/sub" "$tmp/archive"
+echo one >"$p/a file.txt"; echo two >"$p/sub/.hidden"; echo obj >"$p/.git/objects/x"; ln -s "a file.txt" "$p/link"
+want=$(cd "$tmp/root/work" && find old | sort)
+! arch work/old "$tmp/nope" >/dev/null; [[ -d $p ]]
+! arch work/../old "$tmp/archive" >/dev/null
+! arch work/missing "$tmp/archive" >/dev/null
+! arch work/old "$tmp/root/work" >/dev/null; [[ -d $p ]]
+arch work/old "$tmp/archive" | grep -q '^Archived 9 entries'
+[[ ! -e $p && -f $tmp/archive/work/old.zip ]]
+mkdir "$tmp/back" && (cd "$tmp/back" && unzip -q "$tmp/archive/work/old.zip")
+[[ $(cd "$tmp/back" && find old | sort) == "$want" ]]
+[[ $(cat "$tmp/back/old/sub/.hidden") == two && -L $tmp/back/old/link && -d "$tmp/back/old/empty dir" ]]
+# Never over an archive that is already there.
+mkdir -p "$p"; echo new >"$p/n"
+! arch work/old "$tmp/archive" >/dev/null; [[ -f $p/n ]]
+! ls -A "$tmp/archive/work" | grep -q partial
+rm -rf "$p"
 echo "all tests passed"

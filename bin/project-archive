@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Archives a project: zips its folder into an archive folder, under the same
+# group, checks the zip, and only then removes the folder.
+#
+#   project-archive <root> <group>/<project> <archive-root>
+#
+# <root>/<group>/<project> becomes <archive-root>/<group>/<project>.zip, with
+# everything in the folder: hidden files, .git, empty folders, and symlinks
+# kept as links. The project is left as it is unless the zip was written in
+# full, passes zip's own test and holds as many entries as the folder. An
+# archive that already exists is never overwritten.
+#
+# The archive root must already exist: an archive drive that is not
+# connected is then noticed rather than written around.
+set -u
+
+die() { echo "project-archive: $*" >&2; exit 1; }
+
+root=${1:-} path=${2:-} archive=${3:-}
+[[ -n $root && -n $path && -n $archive ]] || die "usage: project-archive <root> <group>/<project> <archive-root>"
+[[ $path =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "not a <group>/<project> path: $path"
+command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 || die "zip and unzip are needed"
+
+group=${path%/*} name=${path#*/}
+src="$root/$group/$name"
+[[ -d $src && ! -L $src ]] || die "no such project folder: $src"
+[[ -d $archive ]] || die "the archive folder is not there: $archive (is its drive connected?)"
+root_real=$(cd "$root" && pwd -P) || die "cannot read $root"
+archive_real=$(cd "$archive" && pwd -P) || die "cannot read $archive"
+case "$archive_real/" in "$root_real"/*) die "the archive folder is inside the projects folder" ;; esac
+
+dest="$archive_real/$group"
+final="$dest/$name.zip"
+partial="$dest/.$name.partial.zip"
+[[ ! -e $final ]] || die "already archived: $final"
+mkdir -p "$dest" || die "cannot create $dest"
+rm -f "$partial"
+trap 'rm -f "$partial"' EXIT
+
+echo "Archiving $src"
+echo "       to $final"
+entries=$(cd "$root_real/$group" && find "$name" | wc -l)
+(cd "$root_real/$group" && zip -r -q -y "$partial" "$name") || die "zip failed; the project is untouched"
+unzip -tq "$partial" >/dev/null || die "the zip did not pass its test; the project is untouched"
+zipped=$(unzip -Z1 "$partial" | wc -l)
+[[ $zipped -eq $entries ]] || die "the zip holds $zipped entries, the folder $entries; the project is untouched"
+sync "$partial" 2>/dev/null
+mv -n "$partial" "$final" && [[ ! -e $partial && -f $final ]] || die "could not put the zip in place; the project is untouched"
+trap - EXIT
+
+rm -rf -- "$src" || die "archived, but the folder could not be removed: $src"
+echo "Archived $entries entries, $(du -h "$final" | cut -f1) zipped. Removed $src"
