@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -277,4 +277,24 @@ test("archive: a plain absolute folder, and arguments that never meet a shell", 
   assert.equal(a[4], "$(id)");
   assert.equal(M.archiveArgs("/p/x", "/r", "work/$(id)", "/mnt/a"), null);
   assert.equal(M.archiveArgs("/p/x", "/r", "work/api", ""), null);
+});
+
+test("a new project is a plain name in a group, or group/name", () => {
+  assert.deepEqual(M.newProject(" notes ", "personal"), { group: "personal", name: "notes", path: "personal/notes" });
+  assert.deepEqual(M.newProject("work/api", "personal"), { group: "work", name: "api", path: "work/api" });
+  for (const bad of ["", "a b", ".hidden", "-x", "../x", "a/b/c", "a/", "/a", "$(id)", null])
+    assert.equal(M.newProject(bad, "personal"), null, String(bad));
+  assert.equal(M.newProject("notes", ""), null);
+  assert.equal(M.newProject("notes", "../up"), null);
+  const g = M.parse(sample);
+  assert.equal(M.hasProject(g, "work/api"), true);
+  assert.equal(M.hasProject(g, "work/new"), false);
+});
+
+test("the create command runs alone in the runner", () => {
+  const a = M.createArgs(M.checkCommand("create-project --profile=work", "/home/u"), { ok: "$(id)" });
+  assert.deepEqual(a.slice(0, 2), ["bash", "-c"]);
+  assert.equal(a[2], M.MOVE_SCRIPT);
+  assert.deepEqual(a.slice(4), ["$(id)", "The command failed", "Press any key to close", "create-project", "--profile=work"]);
+  assert.equal(M.createArgs(M.checkCommand("create; rm -rf x", "/home/u")), null);
 });

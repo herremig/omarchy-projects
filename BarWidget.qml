@@ -55,6 +55,10 @@ Panel {
   readonly property string archiver: Qt.resolvedUrl("bin/project-archive").toString().replace(/^file:\/\//, "")
   // What a drop on the Archive button is called where a machine would be.
   readonly property string archiveKey: "@archive"
+  // createCommand: a program that makes a new project, run alone in a
+  // terminal in the projects folder, where it asks what it needs. Without
+  // one, the panel asks for a name and makes an empty folder.
+  readonly property var createWords: Model.checkCommand(setting("createCommand", ""), Quickshell.env("HOME"))
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
@@ -338,6 +342,7 @@ Panel {
       root.pendingMove = null
       root.checkProject = null
       root.checkOutput = ""
+      root.creating = false
     }
   }
 
@@ -367,6 +372,66 @@ Panel {
     id: checkReadProc
     stdout: StdioCollector { id: checkReadOut; waitForEnd: true }
     onExited: if (root.checkProject) root.checkOutput = Model.checkText(checkReadOut.text)
+  }
+
+  // ---------------------------------------------------------------- adding
+
+  // The new-project box is showing; the group a bare name goes into; and
+  // what was wrong with the last try: "", "invalid", "exists" or "failed".
+  property bool creating: false
+  property string createGroup: ""
+  // The group in effect: the first one until one is picked, also when the
+  // groups arrive after the box opened.
+  readonly property string createIn: groupNames.indexOf(createGroup) !== -1 ? createGroup : groupNames.length > 0 ? groupNames[0] : ""
+  property string createError: ""
+  property var createTarget: null
+  readonly property var groupNames: groups.map(function(g) { return g.name })
+
+  // For this machine. With a create command it runs in a terminal;
+  // otherwise the panel asks for a name.
+  function startCreate() {
+    if (root.remote) return
+    if (root.createWords.length > 0) {
+      var args = Model.createArgs(root.createWords,
+        { ok: strings.t("create.done"), failed: strings.t("create.failed.run"), key: strings.t("move.key") })
+      Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + root.projectsRoot, "--"].concat(args))
+      root.close()
+      return
+    }
+    root.createGroup = root.focused ? root.focused.group : ""
+    root.createError = ""
+    root.creating = true
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function hideCreate() {
+    root.creating = false
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function cycleCreateGroup(direction) {
+    var n = root.groupNames.length
+    if (n === 0) return
+    root.createGroup = root.groupNames[(root.groupNames.indexOf(root.createIn) + direction + n) % n]
+  }
+  function submitCreate(text) {
+    if (createProc.running) return
+    var target = Model.newProject(text, root.createIn)
+    if (!target) { root.createError = "invalid"; return }
+    if (Model.hasProject(root.groups, target.path)) { root.createError = "exists"; return }
+    root.createTarget = target
+    createProc.command = ["mkdir", "-p", "--", root.projectsRoot + "/" + target.path]
+    createProc.running = true
+  }
+  Process {
+    id: createProc
+    onExited: function(code) {
+      if (code !== 0 || !root.createTarget) { root.createError = "failed"; return }
+      root.creating = false
+      if (panel.loadedContent) {
+        panel.loadedContent.field.text = root.createTarget.name
+        panel.loadedContent.refocus()
+      }
+      root.scan(false)
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -555,6 +620,12 @@ Panel {
       if (!root.askArchive(path)) return "cannot archive that"
       root.open()
       return "ok"
+    }
+    // Add a project on this machine: `omarchy-shell herremig.projects add`.
+    function add(): void {
+      root.machine = ""
+      if (root.createWords.length === 0) root.open()
+      root.startCreate()
     }
     // Open on the Commands tab: `omarchy-shell herremig.projects commands`.
     function commands(): void {
@@ -947,6 +1018,7 @@ Panel {
       // The keyboard goes to whichever tab is showing.
       function refocus() {
         if (onCommands) docScroll.forceActiveFocus()
+        else if (root.creating) { nameField.text = ""; nameField.forceActiveFocus() }
         else field.forceActiveFocus()
       }
 
@@ -1021,6 +1093,11 @@ Panel {
               selected: root.machine === modelData
               onClicked: { root.machine = modelData; field.forceActiveFocus() }
             }
+          }
+          Pill {
+            visible: !root.remote && !body.onCommands
+            text: "\u{F0415} " + strings.t("create.label")
+            onClicked: root.startCreate()
           }
           // Drop a project here to archive it; a click archives the one the
           // keyboard is on.
@@ -1162,6 +1239,7 @@ Panel {
               else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
               else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "page")
               else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "check")
+              else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) root.startCreate()
               else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.focused) root.askArchive(root.focused.path) }
               else return
               event.accepted = true
@@ -1415,6 +1493,97 @@ Panel {
                 color: root.dim
                 font.pixelSize: root.fs(Style.font.caption)
                 text: ask.archive ? strings.t("archive.keys") : strings.t("move.keys")
+              }
+            }
+          }
+        }
+      }
+
+      // The new-project box: a name, and the group it goes into.
+      Rectangle {
+        visible: root.creating
+        z: 30
+        anchors.fill: parent
+        color: Qt.alpha(Commons.Color.popups.background, 0.88)
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: function(wheel) { wheel.accepted = true } }
+
+        Rectangle {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - root.sp(24), root.sp(560))
+          height: createCard.implicitHeight + root.sp(36)
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: Math.max(1, root.sp(1))
+          border.color: Qt.alpha(root.accent, 0.8)
+
+          Column {
+            id: createCard
+            anchors.centerIn: parent
+            width: parent.width - root.sp(36)
+            spacing: root.sp(10)
+            readonly property var target: Model.newProject(nameField.text, root.createIn)
+
+            PlainText {
+              width: parent.width
+              font.pixelSize: root.fs(Style.font.subtitle)
+              font.bold: true
+              text: strings.t("create.title")
+            }
+            Flow {
+              width: parent.width
+              spacing: root.sp(8)
+              visible: root.groupNames.length > 0
+              Repeater {
+                model: root.groupNames
+                delegate: Pill {
+                  required property string modelData
+                  text: modelData
+                  selected: createCard.target ? createCard.target.group === modelData : root.createIn === modelData
+                  onClicked: { root.createGroup = modelData; nameField.forceActiveFocus() }
+                }
+              }
+            }
+            TextField {
+              id: nameField
+              width: parent.width
+              placeholderText: strings.t("create.placeholder")
+              maximumLength: 120
+              foreground: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fs(Style.font.body)
+              onTextChanged: root.createError = ""
+              Keys.priority: Keys.BeforeItem
+              Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.submitCreate(text)
+                else if (event.key === Qt.Key_Escape) root.hideCreate()
+                else if (event.key === Qt.Key_Tab) root.cycleCreateGroup(1)
+                else if (event.key === Qt.Key_Backtab) root.cycleCreateGroup(-1)
+                else return
+                event.accepted = true
+              }
+            }
+            // Where it will go, or why it can't.
+            PlainText {
+              width: parent.width
+              wrapMode: Text.Wrap
+              font.pixelSize: root.fs(Style.font.bodySmall)
+              color: root.createError !== "" ? root.orange : root.dim
+              text: root.createError === "exists" ? strings.t("create.exists")
+                : root.createError === "failed" ? strings.t("create.failed")
+                : root.createError === "invalid" || (nameField.text.trim() !== "" && !createCard.target) ? strings.t("create.invalid")
+                : createCard.target ? strings.t("create.body").arg(root.shownRoot + "/" + createCard.target.path)
+                : strings.t("create.hint")
+            }
+            Row {
+              spacing: root.sp(8)
+              Pill { text: strings.t("create.confirm"); selected: true; onClicked: { root.submitCreate(nameField.text); nameField.forceActiveFocus() } }
+              Pill { text: strings.t("move.cancel"); onClicked: root.hideCreate() }
+              PlainText {
+                anchors.verticalCenter: parent.verticalCenter
+                leftPadding: root.sp(8)
+                color: root.dim
+                font.pixelSize: root.fs(Style.font.caption)
+                text: strings.t("create.keys")
               }
             }
           }

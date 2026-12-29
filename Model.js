@@ -396,6 +396,36 @@ function moveArgs(program, path, from, to, local, messages) {
     String(m.key || "Press any key to close"), program, path, from === "" ? local : from, to === "" ? local : to]
 }
 
+// ---- adding a project
+
+// What the new-project box holds, as a place under the root: `name` goes
+// into `group`, `group/name` names its own group. Both parts are plain, as
+// for a move. null when unfit.
+function newProject(text, group) {
+  var parts = String(text || "").trim().split("/")
+  if (parts.length === 1) parts = [String(group || ""), parts[0]]
+  if (parts.length !== 2) return null
+  var path = parts[0] + "/" + parts[1]
+  return movable(path) ? { group: parts[0], name: parts[1], path: path } : null
+}
+
+function hasProject(groups, path) {
+  for (var i = 0; i < (groups || []).length; i++) {
+    var list = groups[i].projects || []
+    for (var j = 0; j < list.length; j++) if (list[j].path === path) return true
+  }
+  return false
+}
+
+// What to run in a terminal for the `createCommand` setting, whose words
+// checkCommand has read: the program alone, to ask its own questions.
+function createArgs(words, messages) {
+  if (!words || words.length === 0) return null
+  var m = messages || {}
+  return ["bash", "-c", MOVE_SCRIPT, "create", String(m.ok || "Done."), String(m.failed || "The command failed"),
+    String(m.key || "Press any key to close")].concat(words)
+}
+
 // ---- the commands tab
 
 var MAX_DOC_LINES = 400

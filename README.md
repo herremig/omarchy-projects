@@ -45,6 +45,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Read what the check program said about it | Click the clipboard icon on the row | `Ctrl+K` |
 | Move between projects | | `↑` `↓`, `Tab` for the next group |
 | Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
+| Add a project (see [Adding a project](#adding-a-project)) | `New` | `Ctrl+N` |
 | Archive it (see [Archiving a project](#archiving-a-project)) | Drag it onto `Archive` | `Ctrl+Delete` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |
@@ -130,6 +131,18 @@ It is run as `<program> <group>/<project> <from-machine> <to-machine>`, with thi
 - Only projects whose group and name are plain (letters, digits, dot, dash, underscore) can be dragged.
 - What "move" means, and how safe it is, is up to your program. Make it copy and verify before it removes anything.
 
+## Adding a project
+
+`New` at the top of the panel, or `Ctrl+N`, adds a project on this machine. The panel asks for a name and makes an empty folder for it in the group you pick: `Tab` steps through the groups, and typing `group/name` makes a new group. Names are plain: letters, digits, dot, dash and underscore.
+
+If you have a program that sets up a new project, the panel can hand over to it instead:
+
+```bash
+omarchy bar set herremig.projects createCommand create-project
+```
+
+It is run as `<program> [arguments]` in a terminal, in your projects folder, so it can ask its own questions there; the panel rescans when it ends.
+
 ## Archiving a project
 
 A project you are done with can be zipped away to another folder, such as one on a second drive:
@@ -155,6 +168,7 @@ omarchy-shell herremig.projects commands   # open it on the Commands tab
 omarchy-shell herremig.projects check work/api   # open it on what the check program said about a project
 omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
 omarchy-shell herremig.projects move work/api laptop   # ask to move a project; you confirm in the panel
+omarchy-shell herremig.projects add        # add a project: the name box, or your create command
 omarchy-shell herremig.projects archive work/api   # ask to archive a project; you confirm in the panel
 omarchy-shell herremig.projects refresh    # rescan projects and sizes
 ```
