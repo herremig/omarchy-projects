@@ -226,6 +226,57 @@ function sideBranch(p) {
   return !!p.git && p.branch !== "" && p.branch !== "main" && p.branch !== "master"
 }
 
+// The `root` setting: an absolute path or one under ~/, without its
+// trailing slashes. Empty when unfit.
+function rootPath(value, home) {
+  var r = String(value || "").trim()
+  if (r.indexOf("~/") === 0 && home) r = home + r.slice(1)
+  r = r.replace(/\/+$/, "")
+  return r.charAt(0) === "/" && r.length <= 1024 && !/[\x00-\x1f\x7f]/.test(r) ? r : ""
+}
+
+// The `remoteRoot` setting: ~, a path under ~/ or an absolute one. Empty
+// when unfit.
+function remoteRootPath(value) {
+  var r = String(value || "").trim().replace(/\/+$/, "")
+  return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 && !/[\x00-\x1f\x7f]/.test(r) ? r : ""
+}
+
+// Which settings hold something the panel cannot use and so ignores, by
+// key, for saying so: a setting left empty is not a problem. `raw` is the
+// settings as they were given.
+function settingProblems(raw, home) {
+  raw = raw || {}
+  var out = []
+  function given(key) {
+    var v = raw[key]
+    return v !== undefined && v !== null && String(v).trim() !== ""
+  }
+  if (given("root") && rootPath(raw.root, home) === "") out.push("root")
+  if (given("remoteRoot") && remoteRootPath(raw.remoteRoot) === "") out.push("remoteRoot")
+  if (given("sort") && SORTS.indexOf(String(raw.sort).trim().toLowerCase()) === -1) out.push("sort")
+  if (given("zoom") && !(Number(raw.zoom) >= 0.8 && Number(raw.zoom) <= 2)) out.push("zoom")
+  if (given("machines")) {
+    var listed = typeof raw.machines === "string" ? raw.machines.split(/[\s,]+/).filter(function(w) { return w !== "" })
+      : Array.isArray(raw.machines) ? raw.machines : [null]
+    if (machines(raw.machines).length !== listed.length) out.push("machines")
+  }
+  if (given("moveCommand") && moveProgram(raw.moveCommand, home) === "") out.push("moveCommand")
+  if (given("checkCommand") && checkCommand(raw.checkCommand, home).length === 0) out.push("checkCommand")
+  if (given("createCommand") && checkCommand(raw.createCommand, home).length === 0) out.push("createCommand")
+  if (given("archiveRoot") && archiveRoot(raw.archiveRoot, home) === "") out.push("archiveRoot")
+  if (given("commands")) {
+    var c = String(raw.commands).trim()
+    if (c.indexOf("~/") !== 0 && c.charAt(0) !== "/") out.push("commands")
+  }
+  return out
+}
+
+// Whether the scanner said the check program is not installed (an E line).
+function checkMissing(output) {
+  return /(^|\n)E\tcheck-missing(\n|$)/.test(String(output || "").slice(0, MAX_INPUT))
+}
+
 // The `sort` setting: the order the panel opens in. By name when unfit.
 function sortSetting(value) {
   var v = String(value || "").trim().toLowerCase()

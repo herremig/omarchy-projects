@@ -26,21 +26,12 @@ Panel {
   // ---- Settings: `omarchy bar set herremig.projects <key> <value>` ----------
   // root: where the projects live, <root>/<group>/<project>. ~/Projects when
   // empty; an absolute path or one starting with ~/ otherwise.
-  readonly property string projectsRoot: {
-    var home = Quickshell.env("HOME")
-    var r = String(setting("root", "") || "").trim()
-    if (r.indexOf("~/") === 0) r = home + r.slice(1)
-    r = r.replace(/\/+$/, "")
-    return r.charAt(0) === "/" && r.length <= 1024 ? r : home + "/Projects"
-  }
+  readonly property string projectsRoot: Model.rootPath(setting("root", ""), Quickshell.env("HOME")) || Quickshell.env("HOME") + "/Projects"
   // machines: other machines to list over SSH, as host names ssh can reach
   // without a password, e.g. ["laptop", "macbook"]. None by default.
   readonly property var machineList: Model.machines(setting("machines", []))
   // remoteRoot: the projects folder on those machines; ~/ is the home there.
-  readonly property string remoteRoot: {
-    var r = String(setting("remoteRoot", "~/Projects") || "").trim().replace(/\/+$/, "")
-    return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 ? r : "~/Projects"
-  }
+  readonly property string remoteRoot: Model.remoteRootPath(setting("remoteRoot", "~/Projects")) || "~/Projects"
   // moveCommand: a program that moves a project between machines, run as
   // `<program> <group>/<project> <from-machine> <to-machine>`. With it set,
   // a project can be dragged onto a machine button. None by default.
@@ -67,6 +58,20 @@ Panel {
   readonly property int columnWidth: root.sp(470)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
+  // Settings that hold something unusable are ignored; the panel says which.
+  readonly property var settingProblems: Model.settingProblems({
+    root: setting("root", ""), remoteRoot: setting("remoteRoot", ""), sort: setting("sort", ""), zoom: setting("zoom", ""),
+    machines: setting("machines", ""), moveCommand: setting("moveCommand", ""), checkCommand: setting("checkCommand", ""),
+    createCommand: setting("createCommand", ""), archiveRoot: setting("archiveRoot", ""), commands: setting("commands", "")
+  }, Quickshell.env("HOME"))
+  readonly property bool checkMissing: checkWords.length > 0 && Model.checkMissing(current.checks)
+  readonly property string problemText: {
+    var parts = []
+    if (settingProblems.length > 0)
+      parts.push(strings.tn("settings.unusable", settingProblems.length).arg(settingProblems.join(", ")))
+    if (checkMissing) parts.push(strings.t("settings.checkMissing").arg(checkWords[0]))
+    return parts.join("  ·  ")
+  }
   // -------------------------------------------------------------------------
 
   readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
@@ -1152,6 +1157,17 @@ Panel {
               : !root.loaded ? strings.t("remote.connecting").arg(root.machine)
               : strings.t("remote.live").arg(root.shownRoot)
           }
+        }
+
+        // A setting the panel had to ignore, or a check program that is not
+        // installed: said here, where it would otherwise just go missing.
+        PlainText {
+          visible: root.problemText !== ""
+          width: parent.width
+          wrapMode: Text.Wrap
+          text: "\u{F0026} " + root.problemText
+          color: root.orange
+          font.pixelSize: root.fs(Style.font.bodySmall)
         }
 
         RowLayout {

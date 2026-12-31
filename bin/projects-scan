@@ -37,6 +37,7 @@
 #                                     the check program's result: failed when it
 #                                     exited with an error; otherwise the lines it
 #                                     printed after the first count as findings
+#   E check-missing                   the check program is not installed
 #   T <epoch>                         when the scan was made
 #   X <reason>                        the host could not be reached, with what
 #                                     ssh said; what precedes is the last scan
@@ -311,8 +312,10 @@ checks() {
   shift
   check_cmd=("$@")
   # No program, or one that is not installed: no results, old ones included.
+  # The second is said, so the panel can tell it from having none set.
   if (( ${#check_cmd[@]} == 0 )) || ! command -v "${check_cmd[0]}" >/dev/null 2>&1 || [[ ! -d $root ]]; then
     rm -f "$checks_cache"
+    (( ${#check_cmd[@]} > 0 )) && [[ -d $root ]] && printf 'E\tcheck-missing\n'
     return 0
   fi
   mkdir -p "$checks_dir"

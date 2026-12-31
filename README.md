@@ -101,6 +101,8 @@ omarchy bar set herremig.projects sort recent     # the order the panel opens in
 omarchy bar set herremig.projects commands ~/notes/commands.md   # the Commands tab's file; empty for COMMANDS.md in the projects folder
 ```
 
+Every setting is also listed in the plugin's settings in Omarchy. A setting that holds something the panel can't use (a path that is not absolute, a command with characters a shell would read) is ignored, and the panel names it at the top; so is a check program that is not installed.
+
 ## Other machines
 
 The panel can also list the projects on your other machines, over SSH:

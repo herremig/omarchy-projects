@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -56,6 +56,27 @@ test("unpushed: ahead of the upstream, or commits no remote has; never for a rep
   assert.deepEqual(by, { ahead: 2, "never-pushed": 5, "other-branch": 3, pushed: 0, local: 0, odd: 0, "old-scan": 4 });
   assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["g:ahead,never-pushed,old-scan,other-branch"]);
   assert.equal(M.stats(g, NOW).unpushed, 4);
+});
+
+test("settings that cannot be used are named; empty ones are not a problem", () => {
+  assert.deepEqual(M.settingProblems({}, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "", machines: [], sort: "", zoom: "", archiveRoot: null }, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "~/code", remoteRoot: "~/Projects", sort: "size", zoom: 1.3, machines: ["a", "b"],
+    moveCommand: "move-project", checkCommand: "check-project --summary", createCommand: "~/bin/new", archiveRoot: "/mnt/x y",
+    commands: "~/notes.md" }, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "code", remoteRoot: "Projects", sort: "newest", zoom: 9, machines: ["a", "-oX"],
+    moveCommand: "move-project --now", checkCommand: "check; rm", createCommand: "$(x)", archiveRoot: "/mnt/(old)",
+    commands: "notes.md" }, "/home/u"),
+    ["root", "remoteRoot", "sort", "zoom", "machines", "moveCommand", "checkCommand", "createCommand", "archiveRoot", "commands"]);
+  assert.deepEqual(M.settingProblems({ machines: "a, b" }), []);
+  assert.deepEqual(M.settingProblems({ machines: "a b!" }), ["machines"]);
+  assert.deepEqual(M.settingProblems({ machines: 5 }), ["machines"]);
+  assert.equal(M.rootPath("~/code/", "/home/u"), "/home/u/code");
+  assert.equal(M.rootPath("code", "/home/u"), "");
+  assert.equal(M.remoteRootPath("~/Projects/"), "~/Projects");
+  assert.equal(M.remoteRootPath("Projects"), "");
+  assert.equal(M.checkMissing("C\ta/b\tok\t0\nE\tcheck-missing\n"), true);
+  assert.equal(M.checkMissing("C\ta/b\tok\t0\n"), false);
 });
 
 test("sort setting: a known order, or name", () => {

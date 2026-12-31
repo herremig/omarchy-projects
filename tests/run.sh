@@ -99,6 +99,7 @@ cscan "$tmp/checker" --summary >/dev/null
 cscan "$tmp/checker" >/dev/null
 [[ $(wc -l <"$COUNT") -eq 8 ]]
 [[ -z $(cscan) ]]
+[[ $(cscan "$tmp/no-such-checker") == $'E\tcheck-missing' ]]
 ! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
 # archive: zipped, checked, then removed; anything doubtful leaves the project.
 arch() { "$here/bin/project-archive" "$tmp/root" "$@" 2>&1; }

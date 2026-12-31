@@ -113,5 +113,10 @@
   "git.remote": "Git with a remote",
   "git.local": "Git, local only",
   "git.none": "No git",
-  "legend.item": "%1 %2"
+  "legend.item": "%1 %2",
+  "settings.unusable": {
+    "one": "This setting holds something the panel can't use, and is ignored: %1",
+    "other": "These settings hold something the panel can't use, and are ignored: %1"
+  },
+  "settings.checkMissing": "The check program %1 is not installed"
 }
