@@ -198,6 +198,8 @@ tests/run.sh
 omarchy plugin validate .
 ```
 
+`Model.js` holds the rules and is what the tests exercise; `BarWidget.qml` holds the settings, state and actions; `panel/` draws the panel, one file per part; `bin/` reads the projects.
+
 The tests need `node`, `python3`, `git`, `zip` and `unzip`, and lint the scripts when `shellcheck` is installed. They run on every push and pull request.
 
 MIT licensed.

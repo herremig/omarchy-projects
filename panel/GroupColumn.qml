@@ -1,0 +1,115 @@
+import QtQuick
+import QtQuick.Layouts
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "../Model.js" as Model
+
+// One group: its name, count and size, then its projects, then the notes
+// of those that moved to another machine.
+Column {
+  id: groupColumn
+  // The widget (BarWidget.qml): its state, colours, sizes and strings.
+  required property var ctl
+  component PlainText: PanelText { ctl: groupColumn.ctl }
+
+  required property var modelData
+  spacing: ctl.sp(1)
+
+  Item {
+    width: parent.width
+    height: groupName.implicitHeight + ctl.sp(10)
+
+    PlainText {
+      id: groupName
+      text: groupColumn.modelData.name
+      color: ctl.accent
+      font.pixelSize: ctl.fs(Style.font.subtitle)
+      font.bold: true
+      elide: Text.ElideRight
+      anchors.left: parent.left
+      anchors.leftMargin: ctl.sp(8)
+      anchors.right: groupSummary.left
+      anchors.rightMargin: ctl.sp(8)
+    }
+    PlainText {
+      id: groupSummary
+      readonly property int n: groupColumn.modelData.projects.length
+      text: groupColumn.modelData.sizeKb > 0
+        ? ctl.tr.tn("group.summary", n).arg(ctl.fmt(n)).arg(ctl.sizeLabel(groupColumn.modelData.sizeKb))
+        : ctl.tr.tn("group.count", n).arg(ctl.fmt(n))
+      color: ctl.dim
+      font.pixelSize: ctl.fs(Style.font.caption)
+      anchors.right: parent.right
+      anchors.rightMargin: ctl.sp(8)
+      anchors.baseline: groupName.baseline
+    }
+    Rectangle {
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: ctl.sp(3)
+      height: Math.max(1, ctl.sp(1))
+      color: Qt.alpha(ctl.accent, 0.3)
+    }
+  }
+
+  PlainText {
+    visible: groupColumn.modelData.projects.length === 0 && groupColumn.modelData.moved.length === 0
+    text: ctl.tr.t("group.empty")
+    color: ctl.dim
+    leftPadding: ctl.sp(8)
+    topPadding: ctl.sp(4)
+  }
+
+  Repeater {
+    model: groupColumn.modelData.projects
+    delegate: ProjectRow { ctl: groupColumn.ctl }
+  }
+
+  // Projects that were moved to another machine: click to go there.
+  Repeater {
+    model: groupColumn.modelData.moved
+    delegate: Rectangle {
+      id: note
+      required property var modelData
+      readonly property bool known: ctl.machineList.indexOf(modelData.to) !== -1
+      width: groupColumn.width
+      height: ctl.sp(Style.spacing.popupRowHeight)
+      radius: Style.cornerRadius
+      color: noteMouse.containsMouse && known ? Style.hoverFill : "transparent"
+
+      RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: ctl.sp(8)
+        anchors.rightMargin: ctl.sp(8)
+        spacing: ctl.sp(7)
+        PlainText {
+          text: "\u{F0256}"
+          color: ctl.dim
+          font.pixelSize: ctl.fs(Style.font.title)
+          horizontalAlignment: Text.AlignHCenter
+          Layout.preferredWidth: ctl.sp(18)
+        }
+        PlainText {
+          text: note.modelData.name
+          color: ctl.dim
+          elide: Text.ElideRight
+          Layout.fillWidth: true
+        }
+        PlainText {
+          text: ctl.tr.t("moved.to").arg(note.modelData.to)
+          color: note.known ? ctl.accent : ctl.dim
+          font.pixelSize: ctl.fs(Style.font.bodySmall)
+        }
+      }
+      MouseArea {
+        id: noteMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: note.known ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: ctl.follow(note.modelData)
+      }
+    }
+  }
+}

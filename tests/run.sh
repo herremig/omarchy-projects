@@ -20,12 +20,13 @@ printf '#!/bin/sh\necho "evil;rm.desktop x"\n' > "$shim/xdg-mime"
 ! "$here/bin/open-markdown" --print "$here/nope.md" 2>/dev/null
 rm -rf "$shim"
 
-# Folder and branch names are untrusted: the only Text in the panel is the
-# PlainText component, which fixes textFormat.
-texts=$(grep -cE '(^|[^A-Za-z])Text \{' "$here/BarWidget.qml")
-[[ $texts -eq 1 ]] || { echo "BarWidget.qml must use PlainText, found $texts bare Text items"; exit 1; }
-grep -q 'component PlainText: Text {' "$here/BarWidget.qml"
-grep -A1 'component PlainText: Text {' "$here/BarWidget.qml" | grep -q 'textFormat: Text.PlainText'
+# Folder and branch names are untrusted: the only Text in the panel is
+# panel/PanelText.qml, which fixes textFormat; every file draws text through it.
+texts=$(cat "$here"/BarWidget.qml "$here"/panel/*.qml | grep -cE '(^|[^A-Za-z])Text \{')
+[[ $texts -eq 1 ]] || { echo "the panel must draw text with PanelText, found $texts bare Text items"; exit 1; }
+grep -A1 '^Text {' "$here/panel/PanelText.qml" | grep -q 'textFormat: Text.PlainText'
+# Each file reaches the widget through its own ctl, never an id from another file.
+! grep -nE '\b(root|strings)\.' "$here"/panel/*.qml
 
 # The scanner against a made-up tree, hostile names included.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
