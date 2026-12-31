@@ -158,8 +158,6 @@ test("pinned projects come first in their group, in any order, and can be filter
   assert.equal(names(M.view(g, { pinned, sort: "recent", now: NOW }))[2], "work:zeta,Web,api");
   assert.equal(names(M.view(g, { pinned, sort: "size" }))[2], "work:zeta,api,Web");
   assert.deepEqual(names(M.view(g, { pinned, filter: "pinned" })), ["personal:notes", "work:zeta"]);
-  assert.equal(M.view(g, { pinned }).cols.pinned, true);
-  assert.equal(M.view(g, {}).cols.pinned, false);
   assert.equal(M.view(g, { pinned }).flat[1].pinned, true);
   assert.equal(M.keyAction("list", "P", { ctrl: true }, true), "pin");
 });
@@ -318,8 +316,8 @@ test("page: only index.html is kept, and older lines have none", () => {
 
 test("columns are kept only for details some shown project has", () => {
   const g = M.parse(sample);
-  assert.deepEqual(M.view(g, { now: NOW }).cols, { pinned: false, readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
-  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { pinned: false, readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
+  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
+  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
   assert.equal(M.view(M.parse(P("w", "x") + "\t\t0\tindex.html"), {}).cols.page, true);

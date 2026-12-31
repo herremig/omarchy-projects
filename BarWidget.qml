@@ -989,24 +989,32 @@ Panel {
         horizontalAlignment: Text.AlignHCenter
         Layout.preferredWidth: root.sp(16)
       }
-      PlainText {
-        text: row.project.name
-        elide: Text.ElideRight
+      // The name, and a pin beside it when the project is pinned. The
+      // narrowest it gets leaves room for every detail column at once.
+      Item {
         Layout.fillWidth: true
-        Layout.minimumWidth: root.sp(150)
+        Layout.fillHeight: true
+        Layout.minimumWidth: root.sp(110)
+        PlainText {
+          id: nameText
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(implicitWidth, parent.width - (pinMark.visible ? pinMark.width + root.sp(6) : 0))
+          text: row.project.name
+          elide: Text.ElideRight
+        }
+        PlainText {
+          id: pinMark
+          visible: row.project.pinned === true
+          anchors.left: nameText.right
+          anchors.leftMargin: root.sp(6)
+          anchors.verticalCenter: parent.verticalCenter
+          text: "\u{F0403}"
+          color: root.accent
+          font.pixelSize: root.fs(Style.font.bodySmall)
+        }
       }
       // Every detail below keeps a fixed column, shown or empty, as long as
       // some project in view has it: the rows line up down the panel.
-
-      // Pinned to the top of its group.
-      PlainText {
-        visible: root.shown.cols.pinned
-        text: row.project.pinned ? "\u{F0403}" : ""
-        color: root.accent
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignHCenter
-        Layout.preferredWidth: root.sp(14)
-      }
 
       // Opens the project's README.md in the default markdown program.
       IconCell {

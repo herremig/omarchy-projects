@@ -337,7 +337,7 @@ function view(groups, opts) {
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], cols: { pinned: false, readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
@@ -349,7 +349,6 @@ function view(groups, opts) {
       copy.pinned = pinned["p:" + p.path] === true
       if (!matchesFlag(copy, flag, now) || !matchesFilter(copy, words)) continue
       kept.push(copy)
-      if (copy.pinned) out.cols.pinned = true
       if (p.readme) out.cols.readme = true
       if (p.page) out.cols.page = true
       if (p.check) out.cols.check = true
