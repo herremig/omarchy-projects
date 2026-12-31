@@ -7,6 +7,9 @@ node --test "$here/tests/model.test.mjs"
 python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$here"/i18n/*.json "$here/manifest.json"
 bash -n "$here/bin/projects-scan"
 bash -n "$here/bin/open-markdown"
+bash -n "$here/bin/project-archive"
+# Lint the scripts where shellcheck is installed; CI always has it.
+if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning "$here"/bin/* "$here/tests/run.sh"; fi
 # A README opens with the handler for markdown, whatever its contents look like.
 shim=$(mktemp -d)
 printf '#!/bin/sh\necho viewer.desktop\n' > "$shim/xdg-mime"; printf '#!/bin/sh\n' > "$shim/gtk-launch"; chmod +x "$shim"/*
@@ -135,6 +138,6 @@ mkdir "$tmp/back" && (cd "$tmp/back" && unzip -q "$tmp/archive/work/old.zip")
 # Never over an archive that is already there.
 mkdir -p "$p"; echo new >"$p/n"
 ! arch work/old "$tmp/archive" >/dev/null; [[ -f $p/n ]]
-! ls -A "$tmp/archive/work" | grep -q partial
+! compgen -G "$tmp/archive/work/.*partial*" >/dev/null
 rm -rf "$p"
 echo "all tests passed"

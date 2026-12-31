@@ -100,9 +100,9 @@ newest() {
   fi | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'
 }
 
-# GNU stat or the BSD one on macOS: a time, or a time and the name.
-if stat -c %Y / >/dev/null 2>&1; then stat_time=(stat -c %Y) stat_both=(stat -c '%Y %n')
-else stat_time=(stat -f %m) stat_both=(stat -f '%m %N')
+# A file's time and name, with GNU stat or the BSD one on macOS.
+if stat -c %Y / >/dev/null 2>&1; then stat_both=(stat -c '%Y %n')
+else stat_both=(stat -f '%m %N')
 fi
 
 # In a git repository the files that count as work are the ones git does
@@ -267,6 +267,8 @@ scan_sizes() { each_project size "$1" 4; }
 resolve() {
   local root=$1
   [[ $root == "~" ]] && root=$HOME
+  # The tilde is the setting's own text here, not one for the shell to expand.
+  # shellcheck disable=SC2088
   [[ $root == "~/"* ]] && root="$HOME/${root#"~/"}"
   printf '%s' "$root"
 }
