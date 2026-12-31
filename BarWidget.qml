@@ -165,7 +165,12 @@ Panel {
   // ---- colours
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
-  readonly property color dim: Qt.darker(foreground, 1.55)
+  // Quieter text: the foreground part of the way to the panel's background,
+  // so it recedes on a light theme as well as on a dark one.
+  readonly property color dim: {
+    var f = foreground, b = Commons.Color.popups.background, k = 0.62
+    return Qt.rgba(f.r * k + b.r * (1 - k), f.g * k + b.g * (1 - k), f.b * k + b.b * (1 - k), 1)
+  }
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   property var palette: ({})
   function themed(name, fallback) { return palette[name] ? palette[name] : fallback }
