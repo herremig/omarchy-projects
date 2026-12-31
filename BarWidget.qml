@@ -148,6 +148,9 @@ Panel {
   property var pointed: null
   readonly property var focused: pointed ? pointed
     : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
+  // What a keyboard shortcut acts on: the keyboard's own row when it has
+  // one, and only otherwise the row the pointer happens to rest on.
+  readonly property var chosen: cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : pointed
   readonly property bool busy: metaProc.running || sizesProc.running || checksProc.running
   property bool forceSizes: false
 
@@ -408,7 +411,7 @@ Panel {
       root.close()
       return
     }
-    root.createGroup = root.focused ? root.focused.group : ""
+    root.createGroup = root.chosen ? root.chosen.group : ""
     root.createError = ""
     root.creating = true
     if (panel.loadedContent) panel.loadedContent.refocus()
@@ -1115,7 +1118,7 @@ Panel {
             visible: root.canArchive && !root.remote && !body.onCommands
             machineKey: root.archiveKey
             text: "\u{F003C} " + strings.t("archive.label")
-            onClicked: { if (root.focused) root.askArchive(root.focused.path); field.forceActiveFocus() }
+            onClicked: { if (root.chosen) root.askArchive(root.chosen.path); field.forceActiveFocus() }
           }
           PlainText {
             visible: body.onCommands
@@ -1246,11 +1249,11 @@ Panel {
                 else if (root.flag !== "all") root.flag = "all"
                 else root.close()
               } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
-              else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
-              else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "page")
-              else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "check")
+              else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "readme")
+              else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "page")
+              else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "check")
               else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) root.startCreate()
-              else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.focused) root.askArchive(root.focused.path) }
+              else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.chosen) root.askArchive(root.chosen.path) }
               else return
               event.accepted = true
             }
