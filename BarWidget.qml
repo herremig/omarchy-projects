@@ -148,7 +148,7 @@ Panel {
   property string filter: ""
   property string flag: "all"
   property string sort: "name"
-  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now })
+  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now, pinned: pinned })
   property int cursor: -1
   property var pointed: null
   readonly property var focused: pointed ? pointed
@@ -167,7 +167,39 @@ Panel {
 
   onShownChanged: {
     pointed = null
+    // A project that was just pinned or unpinned moved: go with it.
+    if (followPath !== "") {
+      for (var i = 0; i < shown.flat.length; i++) if (shown.flat[i].path === followPath) { cursor = i; break }
+    }
     if (cursor >= shown.flat.length) cursor = shown.flat.length - 1
+  }
+
+  // ---- pinned projects: kept at the top of their group, in a file of
+  // their own (see bin/project-pin), per machine.
+  readonly property string pinner: Qt.resolvedUrl("bin/project-pin").toString().replace(/^file:\/\//, "")
+  readonly property string pinsFile: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/herremig.projects/pinned"
+  property string pinsText: ""
+  readonly property var pinned: Model.pins(pinsText, machine)
+  property string followPath: ""
+  FileView {
+    id: pinsView
+    path: root.opened ? root.pinsFile : ""
+    printErrors: false
+    onLoaded: {
+      root.pinsText = String(text()).slice(0, 65536)
+      root.followPath = ""
+    }
+    onLoadFailed: { root.pinsText = ""; root.followPath = "" }
+  }
+  function togglePin(project) {
+    if (!project || pinProc.running) return
+    root.followPath = project.path
+    pinProc.command = [root.pinner, root.machine, project.path]
+    pinProc.running = true
+  }
+  Process {
+    id: pinProc
+    onExited: pinsView.reload()
   }
 
   // ---- colours
@@ -536,7 +568,7 @@ Panel {
     names[Qt.Key_Tab] = "Tab"; names[Qt.Key_Backtab] = "Backtab"; names[Qt.Key_F1] = "F1"
     names[Qt.Key_Delete] = "Delete"; names[Qt.Key_Question] = "?"
     names[Qt.Key_E] = "E"; names[Qt.Key_H] = "H"; names[Qt.Key_I] = "I"; names[Qt.Key_K] = "K"
-    names[Qt.Key_N] = "N"; names[Qt.Key_O] = "O"; names[Qt.Key_R] = "R"
+    names[Qt.Key_N] = "N"; names[Qt.Key_O] = "O"; names[Qt.Key_P] = "P"; names[Qt.Key_R] = "R"
     return names
   }
   // The action a key press asks for (see Model.keyAction), "" when none.
@@ -966,6 +998,16 @@ Panel {
       // Every detail below keeps a fixed column, shown or empty, as long as
       // some project in view has it: the rows line up down the panel.
 
+      // Pinned to the top of its group.
+      PlainText {
+        visible: root.shown.cols.pinned
+        text: row.project.pinned ? "\u{F0403}" : ""
+        color: root.accent
+        font.pixelSize: root.fs(Style.font.bodySmall)
+        horizontalAlignment: Text.AlignHCenter
+        Layout.preferredWidth: root.sp(14)
+      }
+
       // Opens the project's README.md in the default markdown program.
       IconCell {
         visible: !root.remote && root.shown.cols.readme
@@ -1326,6 +1368,7 @@ Panel {
                 break
               case "rescan": root.scan(true); break
               case "new": root.startCreate(); break
+              case "pin": root.togglePin(root.chosen); break
               case "archive": if (root.chosen) root.askArchive(root.chosen.path); break
               }
             }
@@ -1781,6 +1824,7 @@ Panel {
                 { k: "F1", t: "help.commands" }, { k: "Ctrl+I", t: "help.page" },
                 { k: "Ctrl+R", t: "help.rescan" }, { k: "Ctrl+K", t: "help.check" },
                 { k: "Ctrl+N", t: "help.new" }, { k: "Ctrl+Delete", t: "help.archive" },
+                { k: "Ctrl+P", t: "help.pin" }, { k: "", t: "help.none" },
                 { k: "?", t: "help.help" }, { k: "Esc", t: "help.back" }
               ]
               delegate: PlainText {
@@ -1798,14 +1842,14 @@ Panel {
             Repeater {
               model: ["help.move", "help.terminal", "help.column", "help.files", "help.group", "help.editor", "help.machine",
                 "help.readme", "help.commands", "help.page", "help.rescan", "help.check", "help.new", "help.archive",
-                "help.help", "help.back"]
+                "help.pin", "help.none", "help.help", "help.back"]
               delegate: PlainText {
                 required property string modelData
                 required property int index
                 Layout.column: (index % 2) * 2 + 1
                 Layout.row: Math.floor(index / 2)
                 Layout.fillWidth: true
-                text: strings.t(modelData)
+                text: modelData === "help.none" ? "" : strings.t(modelData)
                 elide: Text.ElideRight
                 font.pixelSize: root.fs(Style.font.bodySmall)
               }

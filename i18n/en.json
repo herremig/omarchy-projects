@@ -135,6 +135,7 @@
   "help.page": "Open its index.html in the browser",
   "help.check": "Read what the check program said about it",
   "help.archive": "Archive it",
+  "help.pin": "Pin it to the top of its group, or unpin it",
   "help.back": "Clear the filter, then close",
   "help.keys": "Esc to close",
   "settings.unusable": {

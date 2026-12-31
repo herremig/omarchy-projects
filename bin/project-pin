@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Pins a project to the top of its group, or unpins one that is pinned.
+#
+#   project-pin <machine> <group>/<project>
+#
+# <machine> is a host name, or empty for this machine. The pins are kept as
+# "<machine><tab><group>/<project>" lines in
+# ~/.local/state/herremig.projects/pinned, which the panel reads. Nothing
+# in a project is touched.
+set -u
+
+die() { echo "project-pin: $*" >&2; exit 2; }
+
+(( $# == 2 )) || die "usage: project-pin <machine> <group>/<project>"
+machine=$1 path=$2
+[[ -z $machine || $machine =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]] || die "not a host name: $machine"
+[[ $path != *[[:cntrl:]]* && $path =~ ^[^/.][^/]{0,119}/[^/.][^/]{0,119}$ ]] || die "not a <group>/<project> path: $path"
+
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/herremig.projects"
+file="$dir/pinned"
+line="$machine"$'\t'"$path"
+mkdir -p "$dir" || die "cannot create $dir"
+tmp=$(mktemp "$dir/pinned.XXXXXX") || die "cannot write in $dir"
+trap 'rm -f "$tmp"' EXIT
+
+if [[ -f $file ]] && grep -qxF -- "$line" "$file"; then
+  grep -vxF -- "$line" "$file" >"$tmp"
+else
+  # Bounded: the oldest pins give way past two hundred.
+  { [[ -f $file ]] && tail -n 199 "$file"; printf '%s\n' "$line"; } >"$tmp"
+fi
+mv -f "$tmp" "$file"
+trap - EXIT

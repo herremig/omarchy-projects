@@ -218,6 +218,27 @@ function matchesFlag(p, flag, now) {
   return true
 }
 
+// ---- pinned projects
+
+var MAX_PINS = 200
+
+// The pins file (see bin/project-pin) as the set of paths pinned on one
+// machine, "" being this one: { "<group>/<project>": true }.
+function pins(text, machine) {
+  var out = {}
+  var lines = String(text || "").slice(0, 65536).split("\n")
+  var n = 0
+  for (var i = 0; i < lines.length && n < MAX_PINS; i++) {
+    var f = lines[i].split("\t")
+    if (f.length !== 2 || f[0] !== String(machine || "")) continue
+    var parts = f[1].split("/")
+    if (parts.length !== 2 || !validName(parts[0]) || !validName(parts[1])) continue
+    out["p:" + f[1]] = true
+    n++
+  }
+  return out
+}
+
 // Every word of the filter must appear somewhere in the project's group,
 // name, branch or kind, without regard to case.
 function matchesFilter(p, words) {
@@ -225,6 +246,8 @@ function matchesFilter(p, words) {
   var state = p.gitState === "remote" ? "git-remote" : p.gitState === "local" ? "git-local" : p.gitState === "none" ? "no-git" : ""
   // check-ok, check-findings and check-failed too.
   if (p.check) state += " check-" + p.check
+  // And pinned.
+  if (p.pinned) state += " pinned"
   var hay = (p.path + " " + p.branch + " " + p.kind + " " + state).toLowerCase()
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) === -1) return false
   return true
@@ -292,14 +315,17 @@ function sortSetting(value) {
   return SORTS.indexOf(v) !== -1 ? v : "name"
 }
 
+// Pinned projects first, whatever the order of the rest.
 function sorter(sort) {
-  if (sort === "name") return byName
-  if (sort === "size") return function(a, b) { return b.sizeKb - a.sizeKb || byName(a, b) }
-  return function(a, b) { return b.activity - a.activity || byName(a, b) }
+  var order = sort === "name" ? byName
+    : sort === "size" ? function(a, b) { return b.sizeKb - a.sizeKb || byName(a, b) }
+    : function(a, b) { return b.activity - a.activity || byName(a, b) }
+  return function(a, b) { return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || order(a, b) }
 }
 
 // What the panel draws: the groups with their projects filtered and sorted,
-// each project carrying `flat`, its place in keyboard order. A group left
+// each project carrying `flat`, its place in keyboard order, and `pinned`
+// (from opts.pinned, what pins() made of the pins file). A group left
 // with nothing is dropped while a filter or flag is on.
 function view(groups, opts) {
   opts = opts || {}
@@ -307,20 +333,23 @@ function view(groups, opts) {
   var flag = FLAGS.indexOf(opts.flag) !== -1 ? opts.flag : "all"
   var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "name"
   var now = Number(opts.now) || 0
+  var pinned = opts.pinned || {}
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], cols: { pinned: false, readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
     var sizeKb = 0, latest = 0
     for (var j = 0; j < groups[i].projects.length; j++) {
       var p = groups[i].projects[j]
-      if (!matchesFlag(p, flag, now) || !matchesFilter(p, words)) continue
       var copy = {}
       for (var k in p) copy[k] = p[k]
+      copy.pinned = pinned["p:" + p.path] === true
+      if (!matchesFlag(copy, flag, now) || !matchesFilter(copy, words)) continue
       kept.push(copy)
+      if (copy.pinned) out.cols.pinned = true
       if (p.readme) out.cols.readme = true
       if (p.page) out.cols.page = true
       if (p.check) out.cols.check = true
@@ -426,6 +455,7 @@ function keyAction(mode, key, mods, filterEmpty) {
   if (ctrl && key === "I") return "page"
   if (ctrl && key === "K") return "check"
   if (ctrl && key === "N") return "new"
+  if (ctrl && key === "P") return "pin"
   if (ctrl && key === "Delete") return "archive"
   return ""
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, pins };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -145,6 +145,23 @@ test("columns: the same row of the next column, or its last", () => {
   assert.equal(step("c2", 1), "c2");
   assert.equal(step("a1", -1), "a1");
   assert.equal(M.columnStep([], 0, 1), -1);
+});
+
+test("pinned projects come first in their group, in any order, and can be filtered for", () => {
+  const file = "\twork/zeta\n\tpersonal/notes\nlaptop\twork/api\n\t../etc\n\twork/a/b\nbad line\n\twork/.hidden\n";
+  assert.deepEqual(Object.keys(M.pins(file, "")), ["p:work/zeta", "p:personal/notes"]);
+  assert.deepEqual(Object.keys(M.pins(file, "laptop")), ["p:work/api"]);
+  assert.deepEqual(M.pins("", ""), {});
+  assert.deepEqual(M.pins("\t__proto__/x\n", "")["p:__proto__/x"], true);
+  const g = M.parse(sample), pinned = M.pins(file, "");
+  assert.equal(names(M.view(g, { pinned }))[2], "work:zeta,api,Web");
+  assert.equal(names(M.view(g, { pinned, sort: "recent", now: NOW }))[2], "work:zeta,Web,api");
+  assert.equal(names(M.view(g, { pinned, sort: "size" }))[2], "work:zeta,api,Web");
+  assert.deepEqual(names(M.view(g, { pinned, filter: "pinned" })), ["personal:notes", "work:zeta"]);
+  assert.equal(M.view(g, { pinned }).cols.pinned, true);
+  assert.equal(M.view(g, {}).cols.pinned, false);
+  assert.equal(M.view(g, { pinned }).flat[1].pinned, true);
+  assert.equal(M.keyAction("list", "P", { ctrl: true }, true), "pin");
 });
 
 test("sort setting: a known order, or name", () => {
@@ -301,8 +318,8 @@ test("page: only index.html is kept, and older lines have none", () => {
 
 test("columns are kept only for details some shown project has", () => {
   const g = M.parse(sample);
-  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
-  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
+  assert.deepEqual(M.view(g, { now: NOW }).cols, { pinned: false, readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
+  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { pinned: false, readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
   assert.equal(M.view(M.parse(P("w", "x") + "\t\t0\tindex.html"), {}).cols.page, true);

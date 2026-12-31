@@ -45,13 +45,14 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Read what the check program said about it | Click the clipboard icon on the row | `Ctrl+K` |
 | Move between projects | | `↑` `↓`, `Tab` for the next group, `Alt+←` `Alt+→` for the same row of the column beside |
 | Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
+| Pin it to the top of its group, or unpin it | | `Ctrl+P` |
 | Add a project (see [Adding a project](#adding-a-project)) | `New` | `Ctrl+N` |
 | Archive it (see [Archiving a project](#archiving-a-project)) | Drag it onto `Archive` | `Ctrl+Delete` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | See every key | | `?` with an empty filter, or `Ctrl+H` |
 | Clear the filter, then close | | `Esc` |
 
-Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter; the panel goes back to all projects in the usual order each time it opens. The `sort` setting changes that order.
+Projects are sorted by name, with the ones you pinned first: a pinned project stays at the top of its group in any order, and typing `pinned` shows only those. Sort by most recent or size instead with the buttons beside the filter; the panel goes back to all projects in the usual order each time it opens. The `sort` setting changes that order.
 
 "Last worked on" is the newest file change in the project, or the last commit when that is later. In a git repository the files git ignores are left out, so a build does not count as work; elsewhere `node_modules`, virtualenvs and build caches are. Sizes are measured in the background and reused for 15 minutes.
 
@@ -181,13 +182,13 @@ Bind the first to a key in `~/.config/hypr/bindings.conf` to summon it without t
 
 ## Privacy
 
-Nothing leaves your machines. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It connects only to the machines you list, over your own SSH. It runs only while the panel is open, and keeps its last results in `~/.cache/herremig.projects/`.
+Nothing leaves your machines. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It connects only to the machines you list, over your own SSH. It runs only while the panel is open, keeps its last results in `~/.cache/herremig.projects/`, and your pins in `~/.local/state/herremig.projects/`.
 
 ## Uninstall
 
 ```bash
 omarchy plugin remove herremig.projects
-rm -rf ~/.cache/herremig.projects
+rm -rf ~/.cache/herremig.projects ~/.local/state/herremig.projects
 ```
 
 ## Development

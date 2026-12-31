@@ -8,6 +8,7 @@ python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$h
 bash -n "$here/bin/projects-scan"
 bash -n "$here/bin/open-markdown"
 bash -n "$here/bin/project-archive"
+bash -n "$here/bin/project-pin"
 # Lint the scripts where shellcheck is installed; CI always has it.
 if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning "$here"/bin/* "$here/tests/run.sh"; fi
 # A README opens with the handler for markdown, whatever its contents look like.
@@ -126,6 +127,15 @@ cscan "$tmp/checker" >/dev/null
 [[ -z $(cscan) ]]
 [[ $(cscan "$tmp/no-such-checker") == $'E\tcheck-missing' ]]
 ! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
+# pins: one line per pinned project and machine; pinning again unpins; odd names are refused.
+pin() { XDG_STATE_HOME="$tmp/state" "$here/bin/project-pin" "$@" 2>/dev/null; }
+pin "" work/api && pin laptop work/api && pin "" 'play/<b>bold'
+[[ $(cat "$tmp/state/herremig.projects/pinned") == $'\twork/api\nlaptop\twork/api\n\tplay/<b>bold' ]]
+pin "" work/api
+[[ $(cat "$tmp/state/herremig.projects/pinned") == $'laptop\twork/api\n\tplay/<b>bold' ]]
+! pin "" ../etc; ! pin "" work/a/b; ! pin "" 'work/.hidden'; ! pin '-oX' work/api; ! pin "" $'work/a\tb'; ! pin ""
+[[ $(wc -l <"$tmp/state/herremig.projects/pinned") -eq 2 ]]
+! compgen -G "$tmp/state/herremig.projects/pinned.*" >/dev/null
 # archive: zipped, checked, then removed; anything doubtful leaves the project.
 arch() { "$here/bin/project-archive" "$tmp/root" "$@" 2>&1; }
 p="$tmp/root/work/old"
