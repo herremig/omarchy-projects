@@ -36,6 +36,12 @@ grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0\t$' <<<"$out
 grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0\t$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
+# What kind a project is: the top folder, then where a larger one keeps its code.
+kinds="$tmp/kinds"; mkdir -p "$kinds/k/plugin" "$kinds/k/mono/apps/site" "$kinds/k/mono/docs" "$kinds/k/notes" "$kinds/k/tools/scripts"
+touch "$kinds/k/plugin/Main.qml" "$kinds/k/plugin/README.md" "$kinds/k/mono/README.md" "$kinds/k/mono/apps/site/package.json" \
+  "$kinds/k/notes/plan.md" "$kinds/k/tools/README.md" "$kinds/k/tools/scripts/run.sh"
+kout=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$kinds" | awk -F'\t' '$1 == "P" { print $3 "=" $10 }' | sort | tr '\n' ' ')
+[[ $kout == "mono=node notes=docs plugin=qml tools=shell " ]] || { echo "kinds: $kout"; exit 1; }
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
 grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 600) ]]

@@ -11,7 +11,7 @@ var MAX_INPUT = 1 << 20
 var MAX_MACHINES = 8
 
 var KINDS = ["dotnet", "rust", "go", "terraform", "azure", "python", "typescript", "node", "ruby",
-  "docker", "notebook", "web", "shell", "docs", "folder"]
+  "docker", "notebook", "qml", "web", "shell", "docs", "folder"]
 var SORTS = ["name", "recent", "size"]
 var CHECKS = ["ok", "findings", "failed"]
 var FLAGS = ["all", "week", "dirty", "unpushed"]

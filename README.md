@@ -20,7 +20,7 @@ It expects this layout, where the first folder is the group and the second is th
 - **Stat tiles** — how many projects you have, how many were active this week, how many have uncommitted changes or commits to push, and the total on disk. Click the week, uncommitted or unpushed tile to see only those projects.
 - **One column per group**, headed with its project count and total size.
 - **Each project**, with every detail in its own column so the rows line up:
-  - an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, docs…), coloured by how fresh it is: today, this week, this month, or older;
+  - an icon for the kind of project (Rust, Go, Python, Node, .NET, Terraform, QML, docs…), coloured by how fresh it is: today, this week, this month, or older;
   - where its git history lives: a cloud for a repository with a remote, the git mark for one that exists only on that machine, a faint dot for no git at all;
   - a markdown icon when it has a `README.md`; click it to read the file in your default markdown program;
   - a globe icon when it has an `index.html` at its top; click it to open the page in your browser;

@@ -120,19 +120,23 @@ is_repo() { [[ -e $1/.git ]] && git -C "$1" rev-parse --git-dir >/dev/null 2>&1;
 kind_of() {
   local dir=$1
   has() { compgen -G "$dir/$1" >/dev/null 2>&1; }
-  if has '*.sln' || has '*.csproj' || has '*/*.csproj'; then echo dotnet
+  # The top folder first; then the places a larger project keeps its code
+  # (src, apps, packages), so a repository with docs at its top and the
+  # code one folder down is not called documents.
+  if has '*.sln' || has '*.csproj' || has '*/*.csproj' || has 'src/*/*.csproj' || has 'apps/*/*.csproj'; then echo dotnet
   elif has 'Cargo.toml'; then echo rust
   elif has 'go.mod'; then echo go
   elif has '*.tf' || has '*/*.tf'; then echo terraform
   elif has '*.bicep' || has 'host.json' || has 'azure-pipelines.yml'; then echo azure
-  elif has 'pyproject.toml' || has 'requirements.txt' || has '*.py' || has '*/pyproject.toml'; then echo python
+  elif has 'pyproject.toml' || has 'requirements.txt' || has '*.py' || has '*/pyproject.toml' || has 'src/*.py' || has 'apps/*/pyproject.toml'; then echo python
   elif has 'tsconfig.json'; then echo typescript
-  elif has 'package.json' || has '*/package.json'; then echo node
+  elif has 'package.json' || has '*/package.json' || has 'apps/*/package.json' || has 'packages/*/package.json'; then echo node
   elif has 'Gemfile'; then echo ruby
   elif has 'Dockerfile' || has 'docker-compose*.y*ml' || has 'compose.y*ml'; then echo docker
   elif has '*.ipynb'; then echo notebook
+  elif has '*.qml' || has 'src/*.qml' || has '*.pro' || has 'src/*.pro'; then echo qml
   elif has 'index.html'; then echo web
-  elif has '*.sh'; then echo shell
+  elif has '*.sh' || has 'bin/*.sh' || has 'scripts/*.sh'; then echo shell
   elif has '*.md' || has '*.docx' || has '*.pdf' || has '*.txt'; then echo docs
   else echo folder
   fi

@@ -226,7 +226,7 @@ Panel {
   readonly property var kindGlyphs: ({
     dotnet: "\u{F0AAE}", rust: "\u{F1617}", go: "\u{F07D3}", terraform: "\u{F1062}", azure: "\u{F0805}",
     python: "\u{F0320}", typescript: "\u{F06E6}", node: "\u{F0399}", ruby: "\u{F0D2D}", docker: "\u{F0868}",
-    notebook: "\u{F0EBF}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
+    notebook: "\u{F0EBF}", qml: "\u{F1355}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
   })
 
   // One glyph per row says where a project's history lives.
