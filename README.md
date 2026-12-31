@@ -52,7 +52,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 
 Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter; the panel goes back to all projects in the usual order each time it opens. The `sort` setting changes that order.
 
-"Last worked on" is the newest file change in the project, leaving out `.git`, `node_modules`, virtualenvs and build caches, or the last commit when that is later. Sizes are measured in the background and reused for 15 minutes.
+"Last worked on" is the newest file change in the project, or the last commit when that is later. In a git repository the files git ignores are left out, so a build does not count as work; elsewhere `node_modules`, virtualenvs and build caches are. Sizes are measured in the background and reused for 15 minutes.
 
 ## Commands tab
 
@@ -82,7 +82,7 @@ omarchy bar set herremig.projects checkCommand 'check-project --summary'
 
 It is run as `<program> [arguments] <project-folder>`, without a shell. The row gets a green clipboard when the program printed a single line (its summary), a yellow one when it printed more (each further line counts as a finding), and an orange one when it exited with an error. Click the icon to read what it printed, there in the panel; `Open in editor` hands it to your default text program.
 
-A project is checked again only when something in it changed since its last check: a file edited, or anything added, removed or renamed, leaving out `.git`, `node_modules` and the other folders that don't count as work. Changing the command checks everything again. The program must only read: the panel runs it without asking.
+A project is checked again only when something in it changed since its last check: a file edited, or anything added, removed or renamed, leaving out what git ignores (or, outside a repository, `node_modules` and the other folders that don't count as work). Changing the command checks everything again. The program must only read: the panel runs it without asking.
 
 ## Install
 

@@ -95,9 +95,21 @@ grep -q $'^C\twork/api\tfindings\t1$' <<<"$(cscan "$tmp/checker" --summary)"
 mkdir "$tmp/root/work/api/sub"; sleep 1.1; touch "$tmp/root/work/api/sub/deep.txt"
 cscan "$tmp/checker" --summary >/dev/null
 [[ $(wc -l <"$COUNT") -eq 5 ]]
+# In a git repository, what git ignores is not work: it neither runs the check again nor counts as activity.
+printf 'build/\n' >"$tmp/root/work/api/.gitignore"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 6 ]]
+mkdir "$tmp/root/work/api/build"; touch -d '+2 days' "$tmp/root/work/api/build/out.bin"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 6 ]]
+active=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | awk -F'\t' '$1 == "P" && $3 == "api" { print $4 }')
+(( active <= $(date +%s) + 60 ))
+rm "$tmp/root/work/api/index.html"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 7 ]]
 # Another command checks everything again; none clears the results.
 cscan "$tmp/checker" >/dev/null
-[[ $(wc -l <"$COUNT") -eq 8 ]]
+[[ $(wc -l <"$COUNT") -eq 10 ]]
 [[ -z $(cscan) ]]
 [[ $(cscan "$tmp/no-such-checker") == $'E\tcheck-missing' ]]
 ! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")

@@ -71,7 +71,9 @@ valid_host() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]; }
 # Folders that hold dependencies or caches, not work: skipped when looking
 # for the newest file.
 skip=(-name .git -o -name node_modules -o -name .venv -o -name venv -o -name __pycache__
-  -o -name .cache -o -name .terraform -o -name target -o -name .next)
+  -o -name .cache -o -name .terraform -o -name target -o -name .next -o -name .gradle -o -name .tox
+  -o -name .mypy_cache -o -name .pytest_cache -o -name .ruff_cache -o -name .turbo -o -name .nuxt
+  -o -name .svelte-kit -o -name .parcel-cache)
 
 # Tabs and newlines would break the line format; such folders are left out.
 clean() { [[ $1 != *$'\t'* && $1 != *$'\n'* ]]; }
@@ -97,6 +99,23 @@ newest() {
   fi | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'
 }
 
+# GNU stat or the BSD one on macOS: a time, or a time and the name.
+if stat -c %Y / >/dev/null 2>&1; then stat_time=(stat -c %Y) stat_both=(stat -c '%Y %n')
+else stat_time=(stat -f %m) stat_both=(stat -f '%m %N')
+fi
+
+# In a git repository the files that count as work are the ones git does
+# not ignore: build output (bin, obj, dist...) is whatever the project's
+# own .gitignore says it is. Each of those files with its time, one a line.
+git_files() {
+  (cd "$1" 2>/dev/null && git ls-files -z --cached --others --exclude-standard 2>/dev/null | xargs -0 "${stat_both[@]}" 2>/dev/null)
+}
+
+# The newest of them, as an epoch; 0 when there are none.
+newest_git() { git_files "$1" | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'; }
+
+is_repo() { [[ -e $1/.git ]] && git -C "$1" rev-parse --git-dir >/dev/null 2>&1; }
+
 kind_of() {
   local dir=$1
   has() { compgen -G "$dir/$1" >/dev/null 2>&1; }
@@ -121,13 +140,14 @@ kind_of() {
 one() {
   local root=$1 group=$2 name=$3 dir="$1/$2/$3"
 
+  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0 unpushed=""
+  is_repo "$dir" && git=1
+
   local activity
-  activity=$(newest "$dir")
+  if (( git )); then activity=$(newest_git "$dir"); else activity=$(newest "$dir"); fi
   [[ $activity -gt 0 ]] || activity=$(mtime "$dir")
 
-  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0 unpushed=""
-  if [[ -e $dir/.git ]] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
-    git=1
+  if (( git )); then
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
     clean "$branch" || branch=""
     [[ -n $(git -C "$dir" remote 2>/dev/null) ]] && remote=1
@@ -173,7 +193,12 @@ check() {
   local group=$2 name=$3 dir="$1/$2/$3"
   local out="$checks_dir/$2/$3.txt" stamp="$checks_dir/$2/$3.stamp"
   local now was="" status="" lines state
-  now="$(newest "$dir" any) ${check_cmd[*]}"
+  # What the project was: in a git repository every file git does not
+  # ignore with its time, so an edit, an addition, a removal or a rename
+  # shows and build output does not; elsewhere the newest file or folder.
+  if is_repo "$dir"; then now="git $(git_files "$dir" | cksum | tr ' ' '-') ${check_cmd[*]}"
+  else now="$(newest "$dir" any) ${check_cmd[*]}"
+  fi
   [[ -f $out && -f $stamp ]] && { IFS= read -r was; IFS= read -r status; } <"$stamp"
   if [[ $was != "$now" || ! $status =~ ^[0-9]+$ ]]; then
     mkdir -p "$checks_dir/$group"
