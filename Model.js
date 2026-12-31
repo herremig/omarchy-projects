@@ -310,14 +310,13 @@ function view(groups, opts) {
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], maxKb: 0, cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
     var sizeKb = 0, latest = 0
     for (var j = 0; j < groups[i].projects.length; j++) {
       var p = groups[i].projects[j]
-      if (p.sizeKb > out.maxKb) out.maxKb = p.sizeKb
       if (!matchesFlag(p, flag, now) || !matchesFilter(p, words)) continue
       var copy = {}
       for (var k in p) copy[k] = p[k]
@@ -375,13 +374,6 @@ function size(kb) {
   var v = kb, u = 0
   while (v >= 1024 && u < units.length - 1) { v /= 1024; u++ }
   return { value: v, decimals: u > 0 && v < 10 ? 1 : 0, unit: units[u] }
-}
-
-// A size as a share of the biggest, on a log scale so a 2 MB project still
-// shows beside a 100 GB one.
-function sizeFraction(kb, maxKb) {
-  if (!(kb > 0) || !(maxKb > 0)) return 0
-  return Math.min(1, Math.log(1 + kb) / Math.log(1 + maxKb))
 }
 
 function parseThemeColors(text) {

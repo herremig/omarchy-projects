@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -36,7 +36,6 @@ test("most recently worked on comes first in each group", () => {
   assert.equal(v.groups[2].first, 1);
   assert.equal(v.groups[2].sizeKb, 4596);
   assert.equal(v.groups[2].latest, NOW - 3600);
-  assert.equal(v.maxKb, 10485760);
 });
 
 test("sorts by name and by size, and by name when not told", () => {
@@ -187,9 +186,6 @@ test("sizes", () => {
   assert.deepEqual(M.size(1536), { value: 1.5, decimals: 1, unit: "MB" });
   assert.equal(M.size(164326676).unit, "GB");
   assert.equal(M.size(-1), null);
-  assert.equal(M.sizeFraction(0, 100), 0);
-  assert.equal(M.sizeFraction(100, 100), 1);
-  assert.ok(M.sizeFraction(2048, 100 * 1024 * 1024) > 0.3);
 });
 
 test("drops hidden, malformed and control-character lines", () => {

@@ -26,7 +26,7 @@ It expects this layout, where the first folder is the group and the second is th
   - a globe icon when it has an `index.html` at its top; click it to open the page in your browser;
   - a clipboard icon for the result of your check program, when you have set one (see [Checking projects](#checking-projects)); click it to read, in the panel, what the program said;
   - uncommitted (`●`) and unpushed (`↑`) counts;
-  - how long ago it was worked on, and its size, with a thin bar comparing that size with your largest project.
+  - how long ago it was worked on, and its size.
 - **The footer** — a legend counting the projects with a remote, local-only and without git; and, for the project under the pointer or the keyboard cursor, the exact date, branch, git state, changes and size.
 
 Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too, and so do `check-ok`, `check-findings` and `check-failed`.

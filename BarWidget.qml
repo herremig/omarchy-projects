@@ -928,7 +928,7 @@ Panel {
     readonly property bool movable: (root.canDrag || (root.canArchive && !root.remote)) && Model.movable(project.path)
 
     width: parent ? parent.width : 0
-    height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
+    height: root.sp(Style.spacing.popupRowHeight)
     radius: Style.cornerRadius
     color: isCursor ? Qt.alpha(root.accent, 0.2) : rowMouse.containsMouse ? Style.hoverFill : "transparent"
     onIsCursorChanged: if (isCursor) root.reveal(row)
@@ -940,7 +940,6 @@ Panel {
       anchors.fill: parent
       anchors.leftMargin: root.sp(8)
       anchors.rightMargin: root.sp(8)
-      anchors.bottomMargin: root.sp(3)
       spacing: root.sp(7)
 
       PlainText {
@@ -1032,19 +1031,6 @@ Panel {
         horizontalAlignment: Text.AlignRight
         Layout.preferredWidth: root.sp(52)
       }
-    }
-
-    // Disk use against the biggest project, on a log scale.
-    Rectangle {
-      anchors.left: parent.left
-      anchors.bottom: parent.bottom
-      anchors.leftMargin: root.sp(8)
-      anchors.bottomMargin: root.sp(2)
-      height: Math.max(1, root.sp(2))
-      radius: height / 2
-      width: (row.width - root.sp(16)) * Model.sizeFraction(row.project.sizeKb, root.shown.maxKb)
-      color: Qt.alpha(row.tint, 0.55)
-      Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
     }
 
     MouseArea {
