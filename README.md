@@ -43,11 +43,12 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Open its `README.md` in your default markdown program | Click the README icon on the row | `Ctrl+O` |
 | Open its `index.html` in your browser | Click the globe icon on the row | `Ctrl+I` |
 | Read what the check program said about it | Click the clipboard icon on the row | `Ctrl+K` |
-| Move between projects | | `↑` `↓`, `Tab` for the next group |
+| Move between projects | | `↑` `↓`, `Tab` for the next group, `Alt+←` `Alt+→` for the same row of the column beside |
 | Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
 | Add a project (see [Adding a project](#adding-a-project)) | `New` | `Ctrl+N` |
 | Archive it (see [Archiving a project](#archiving-a-project)) | Drag it onto `Archive` | `Ctrl+Delete` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
+| See every key | | `?` with an empty filter, or `Ctrl+H` |
 | Clear the filter, then close | | `Esc` |
 
 Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter; the panel goes back to all projects in the usual order each time it opens. The `sort` setting changes that order.

@@ -369,6 +369,7 @@ Panel {
       root.checkOutput = ""
       root.pendingCheck = ""
       root.creating = false
+      root.helping = false
     }
   }
 
@@ -507,11 +508,45 @@ Panel {
     root.close()
   }
 
-  function activate(modifiers) {
+  function activate(how) {
     var flat = root.shown.flat
     var project = root.cursor >= 0 && root.cursor < flat.length ? flat[root.cursor]
       : (flat.length > 0 && (root.filter !== "" || flat.length === 1) ? flat[0] : null)
-    root.launch(project, (modifiers & Qt.ControlModifier) ? "editor" : (modifiers & Qt.ShiftModifier) ? "files" : "terminal")
+    root.launch(project, how)
+  }
+
+  // To the same row of the column beside this one.
+  function moveColumn(direction) {
+    var next = Model.columnStep(root.shown.groups, root.cursor, direction)
+    if (next < 0) return
+    root.pointed = null
+    root.cursor = next
+  }
+
+  // ---------------------------------------------------------------- keys
+
+  // The list of keys is showing.
+  property bool helping: false
+  // The names Model.keyAction knows keys by.
+  readonly property var keyNames: {
+    var names = ({})
+    names[Qt.Key_Down] = "Down"; names[Qt.Key_Up] = "Up"; names[Qt.Key_Left] = "Left"; names[Qt.Key_Right] = "Right"
+    names[Qt.Key_PageDown] = "PageDown"; names[Qt.Key_PageUp] = "PageUp"
+    names[Qt.Key_Return] = "Return"; names[Qt.Key_Enter] = "Enter"; names[Qt.Key_Escape] = "Escape"
+    names[Qt.Key_Tab] = "Tab"; names[Qt.Key_Backtab] = "Backtab"; names[Qt.Key_F1] = "F1"
+    names[Qt.Key_Delete] = "Delete"; names[Qt.Key_Question] = "?"
+    names[Qt.Key_E] = "E"; names[Qt.Key_H] = "H"; names[Qt.Key_I] = "I"; names[Qt.Key_K] = "K"
+    names[Qt.Key_N] = "N"; names[Qt.Key_O] = "O"; names[Qt.Key_R] = "R"
+    return names
+  }
+  // The action a key press asks for (see Model.keyAction), "" when none.
+  function keyAction(event, filterEmpty) {
+    // Left and Right swap where the columns run right to left.
+    var name = root.keyNames[Util.readingKey(event)] || ""
+    var mode = root.helping ? "help" : root.checkProject ? "check" : root.pendingMove ? "confirm" : "list"
+    return Model.keyAction(mode, name, {
+      ctrl: !!(event.modifiers & Qt.ControlModifier), shift: !!(event.modifiers & Qt.ShiftModifier),
+      alt: !!(event.modifiers & Qt.AltModifier) }, filterEmpty)
   }
 
   function move(delta) {
@@ -1269,45 +1304,44 @@ Panel {
             }
             Keys.priority: Keys.BeforeItem
             Keys.onPressed: function(event) {
-              if (root.checkProject) {
-                // Reading a check's output: only its own keys get through.
-                if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                  || (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier))) root.hideCheck()
-                else if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) root.openCheck()
-                else if (event.key === Qt.Key_Down) checkScroll.scrollBy(root.sp(40))
-                else if (event.key === Qt.Key_Up) checkScroll.scrollBy(-root.sp(40))
-                else if (event.key === Qt.Key_PageDown) checkScroll.scrollBy(checkScroll.height * 0.9)
-                else if (event.key === Qt.Key_PageUp) checkScroll.scrollBy(-checkScroll.height * 0.9)
-                event.accepted = true
-                return
-              }
-              if (root.pendingMove) {
-                // Only an answer to the question gets through.
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.confirmMove()
-                else if (event.key === Qt.Key_Escape) root.pendingMove = null
-                event.accepted = true
-                return
-              }
-              if (event.key === Qt.Key_Down) root.move(1)
-              else if (event.key === Qt.Key_Up) root.move(-1)
-              else if (event.key === Qt.Key_F1) root.showTab("commands")
-              else if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(1)
-              else if (event.key === Qt.Key_Backtab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(-1)
-              else if (event.key === Qt.Key_Tab) root.jumpGroup(1)
-              else if (event.key === Qt.Key_Backtab) root.jumpGroup(-1)
-              else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.activate(event.modifiers)
-              else if (event.key === Qt.Key_Escape) {
+              // Which key does what is Model.keyAction's to say; this does it.
+              var action = root.keyAction(event, text === "")
+              if (action === "") return
+              event.accepted = true
+              switch (action) {
+              // The list of keys.
+              case "help": root.helping = true; break
+              // Reading a check's output, or the list of keys.
+              case "close": if (root.helping) root.helping = false; else root.hideCheck(); break
+              case "open": root.openCheck(); break
+              case "scroll-down": checkScroll.scrollBy(root.sp(40)); break
+              case "scroll-up": checkScroll.scrollBy(-root.sp(40)); break
+              case "page-down": checkScroll.scrollBy(checkScroll.height * 0.9); break
+              case "page-up": checkScroll.scrollBy(-checkScroll.height * 0.9); break
+              // The question before a move or an archive.
+              case "yes": root.confirmMove(); break
+              case "no": root.pendingMove = null; break
+              // The list.
+              case "down": root.move(1); break
+              case "up": root.move(-1); break
+              case "left": root.moveColumn(-1); break
+              case "right": root.moveColumn(1); break
+              case "next-group": root.jumpGroup(1); break
+              case "previous-group": root.jumpGroup(-1); break
+              case "next-machine": root.cycleMachine(1); break
+              case "previous-machine": root.cycleMachine(-1); break
+              case "commands": root.showTab("commands"); break
+              case "terminal": case "files": case "editor": root.activate(action); break
+              case "readme": case "page": case "check": root.launch(root.chosen, action); break
+              case "back":
                 if (text !== "") text = ""
                 else if (root.flag !== "all") root.flag = "all"
                 else root.close()
-              } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
-              else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "readme")
-              else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "page")
-              else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.chosen, "check")
-              else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) root.startCreate()
-              else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.chosen) root.askArchive(root.chosen.path) }
-              else return
-              event.accepted = true
+                break
+              case "rescan": root.scan(true); break
+              case "new": root.startCreate(); break
+              case "archive": if (root.chosen) root.askArchive(root.chosen.path); break
+              }
             }
           }
           Repeater {
@@ -1702,6 +1736,77 @@ Panel {
               elide: Text.ElideRight
               text: strings.t("check.keys")
             }
+          }
+        }
+      }
+
+      // Every key the panel answers to; the footer has room for a few.
+      Overlay {
+        visible: root.helping
+        maxWidth: root.sp(860)
+        contentHeight: helpCard.implicitHeight
+        onDismissed: { root.helping = false; field.forceActiveFocus() }
+
+        Column {
+          id: helpCard
+          anchors.fill: parent
+          anchors.margins: root.sp(18)
+          spacing: root.sp(12)
+
+          PlainText {
+            text: strings.t("help.title")
+            font.pixelSize: root.fs(Style.font.subtitle)
+            font.bold: true
+          }
+          GridLayout {
+            width: parent.width
+            columns: 4
+            columnSpacing: root.sp(14)
+            rowSpacing: root.sp(5)
+            Repeater {
+              // Keys keep their names; what they do is translated.
+              model: [
+                { k: "\u2191 \u2193", t: "help.move" }, { k: "Enter", t: "help.terminal" },
+                { k: "Alt+\u2190 \u2192", t: "help.column" }, { k: "Shift+Enter", t: "help.files" },
+                { k: "Tab", t: "help.group" }, { k: "Ctrl+Enter", t: "help.editor" },
+                { k: "Ctrl+Tab", t: "help.machine" }, { k: "Ctrl+O", t: "help.readme" },
+                { k: "F1", t: "help.commands" }, { k: "Ctrl+I", t: "help.page" },
+                { k: "Ctrl+R", t: "help.rescan" }, { k: "Ctrl+K", t: "help.check" },
+                { k: "Ctrl+N", t: "help.new" }, { k: "Ctrl+Delete", t: "help.archive" },
+                { k: "?", t: "help.help" }, { k: "Esc", t: "help.back" }
+              ]
+              delegate: PlainText {
+                required property var modelData
+                required property int index
+                // Two to a row: the key, then what it does.
+                Layout.column: (index % 2) * 2
+                Layout.row: Math.floor(index / 2)
+                text: modelData.k
+                color: root.accent
+                font.bold: true
+                font.pixelSize: root.fs(Style.font.bodySmall)
+              }
+            }
+            Repeater {
+              model: ["help.move", "help.terminal", "help.column", "help.files", "help.group", "help.editor", "help.machine",
+                "help.readme", "help.commands", "help.page", "help.rescan", "help.check", "help.new", "help.archive",
+                "help.help", "help.back"]
+              delegate: PlainText {
+                required property string modelData
+                required property int index
+                Layout.column: (index % 2) * 2 + 1
+                Layout.row: Math.floor(index / 2)
+                Layout.fillWidth: true
+                text: strings.t(modelData)
+                elide: Text.ElideRight
+                font.pixelSize: root.fs(Style.font.bodySmall)
+              }
+            }
+          }
+          PlainText {
+            text: strings.t("help.keys")
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.caption)
           }
         }
       }

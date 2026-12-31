@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -91,6 +91,61 @@ test("paths are shown with ~ for the home folder", () => {
   assert.equal(M.tilde("/home/u", "/home/u/"), "~");
   assert.equal(M.tilde("/home/user2/x", "/home/u"), "/home/user2/x");
   assert.equal(M.tilde("/mnt/x", ""), "/mnt/x");
+});
+
+test("keys: what each does on the list, and what a card in front of it lets through", () => {
+  const k = (key, mods = {}, mode = "list", empty = true) => M.keyAction(mode, key, mods, empty);
+  assert.equal(k("Down"), "down");
+  assert.equal(k("Up"), "up");
+  assert.equal(k("Left"), "");
+  assert.equal(k("Left", { alt: true }), "left");
+  assert.equal(k("Right", { alt: true }), "right");
+  assert.equal(k("Tab"), "next-group");
+  assert.equal(k("Backtab"), "previous-group");
+  assert.equal(k("Tab", { ctrl: true }), "next-machine");
+  assert.equal(k("Backtab", { ctrl: true }), "previous-machine");
+  assert.equal(k("Return"), "terminal");
+  assert.equal(k("Enter", { shift: true }), "files");
+  assert.equal(k("Return", { ctrl: true }), "editor");
+  assert.equal(k("Escape"), "back");
+  assert.equal(k("F1"), "commands");
+  for (const [key, action] of [["R", "rescan"], ["O", "readme"], ["I", "page"], ["K", "check"], ["N", "new"], ["Delete", "archive"], ["H", "help"]]) {
+    assert.equal(k(key, { ctrl: true }), action);
+    assert.equal(k(key), "", key + " alone is typed");
+  }
+  assert.equal(k("?"), "help");
+  assert.equal(k("?", {}, "list", false), "", "a ? in a filter is typed");
+  assert.equal(k("X"), "");
+  assert.equal(k(""), "");
+  // A card takes every key: nothing reaches the list or the filter behind it.
+  assert.equal(k("Return", {}, "confirm"), "yes");
+  assert.equal(k("Escape", {}, "confirm"), "no");
+  assert.equal(k("Delete", { ctrl: true }, "confirm"), "none");
+  assert.equal(k("X", {}, "confirm"), "none");
+  assert.equal(k("Escape", {}, "check"), "close");
+  assert.equal(k("K", { ctrl: true }, "check"), "close");
+  assert.equal(k("E", { ctrl: true }, "check"), "open");
+  assert.equal(k("Down", {}, "check"), "scroll-down");
+  assert.equal(k("PageUp", {}, "check"), "page-up");
+  assert.equal(k("Return", { ctrl: true }, "check"), "close");
+  assert.equal(k("N", { ctrl: true }, "check"), "none");
+  assert.equal(k("?", {}, "help"), "close");
+  assert.equal(k("Escape", {}, "help"), "close");
+  assert.equal(k("Down", {}, "help"), "none");
+});
+
+test("columns: the same row of the next column, or its last", () => {
+  const v = M.view(M.parse([P("a", "a1"), P("a", "a2"), P("a", "a3"), "G\tb", P("c", "c1"), P("c", "c2")].join("\n")), {});
+  const at = i => i < 0 ? i : v.flat[i].name;
+  const step = (name, d) => at(M.columnStep(v.groups, name === null ? -1 : v.flat.findIndex(p => p.name === name), d));
+  assert.equal(step(null, 1), "a1");
+  assert.equal(step(null, -1), "c1");
+  assert.equal(step("a2", 1), "c2");
+  assert.equal(step("a3", 1), "c2", "a shorter column gives its last row");
+  assert.equal(step("c1", -1), "a1", "the empty group between is passed over");
+  assert.equal(step("c2", 1), "c2");
+  assert.equal(step("a1", -1), "a1");
+  assert.equal(M.columnStep([], 0, 1), -1);
 });
 
 test("sort setting: a known order, or name", () => {

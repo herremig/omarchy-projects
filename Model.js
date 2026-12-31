@@ -394,6 +394,67 @@ function parseThemeColors(text) {
   return out
 }
 
+// ---- the keyboard
+
+// What a key does on the projects tab, as the name of an action. `mode` is
+// "list", or what is in front of it: "check" (a check's output), "confirm"
+// (the question before a move or an archive) or "help" (the list of keys);
+// those take every key, and answer "none" for the ones that do nothing.
+// `key` is a name such as "Down", "Return" or "K"; `mods` is { ctrl, shift,
+// alt }; `filterEmpty` lets "?" ask for the keys instead of being typed.
+// "" means the key is not ours and goes on to the filter box.
+function keyAction(mode, key, mods, filterEmpty) {
+  var m = mods || {}
+  var ctrl = !!m.ctrl, shift = !!m.shift, alt = !!m.alt
+  var enter = key === "Return" || key === "Enter"
+  if (mode === "check") {
+    if (key === "Escape" || enter || (key === "K" && ctrl)) return "close"
+    if (key === "E" && ctrl) return "open"
+    if (key === "Down") return "scroll-down"
+    if (key === "Up") return "scroll-up"
+    if (key === "PageDown") return "page-down"
+    if (key === "PageUp") return "page-up"
+    return "none"
+  }
+  if (mode === "confirm") return enter ? "yes" : key === "Escape" ? "no" : "none"
+  if (mode === "help") return key === "Escape" || enter || key === "?" || (key === "H" && ctrl) ? "close" : "none"
+  if (key === "Down") return "down"
+  if (key === "Up") return "up"
+  if (key === "Left" && alt) return "left"
+  if (key === "Right" && alt) return "right"
+  if (key === "F1") return "commands"
+  if (key === "Tab") return ctrl ? "next-machine" : "next-group"
+  if (key === "Backtab") return ctrl ? "previous-machine" : "previous-group"
+  if (enter) return ctrl ? "editor" : shift ? "files" : "terminal"
+  if (key === "Escape") return "back"
+  if (key === "?" && filterEmpty && !ctrl && !alt) return "help"
+  if (ctrl && key === "H") return "help"
+  if (ctrl && key === "R") return "rescan"
+  if (ctrl && key === "O") return "readme"
+  if (ctrl && key === "I") return "page"
+  if (ctrl && key === "K") return "check"
+  if (ctrl && key === "N") return "new"
+  if (ctrl && key === "Delete") return "archive"
+  return ""
+}
+
+// The keyboard's row after a step to the column beside it: the same row
+// there, or that column's last. `groups` are a view's; -1 when it has no
+// projects. Without a row yet, the first column's top (or the last's).
+function columnStep(groups, cursor, direction) {
+  var cols = []
+  for (var i = 0; i < (groups || []).length; i++) if (groups[i].projects.length > 0) cols.push(groups[i])
+  if (cols.length === 0) return -1
+  var at = -1, row = 0
+  for (var j = 0; j < cols.length; j++) {
+    if (cursor >= cols[j].first && cursor < cols[j].first + cols[j].projects.length) { at = j; row = cursor - cols[j].first }
+  }
+  if (at === -1) return cols[direction > 0 ? 0 : cols.length - 1].first
+  var next = at + (direction > 0 ? 1 : -1)
+  if (next < 0 || next >= cols.length) return cursor
+  return cols[next].first + Math.min(row, cols[next].projects.length - 1)
+}
+
 // ---- moving a project to another machine
 
 // A path a move command is given: two plain segments, nothing a shell or an
