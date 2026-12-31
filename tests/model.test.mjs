@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -84,6 +84,13 @@ test("uncommitted: an unknown count is kept apart from clean, and filed with the
   assert.deepEqual(g[0].projects.map(p => p.dirty), [0, 2, -1, -1]);
   assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["g:dirty,odd,unknown"]);
   assert.equal(M.view(M.parse(P("g", "unknown", 0, { dirty: -1 })), {}).cols.dirty, true);
+});
+
+test("paths are shown with ~ for the home folder", () => {
+  assert.equal(M.tilde("/home/u/Projects", "/home/u"), "~/Projects");
+  assert.equal(M.tilde("/home/u", "/home/u/"), "~");
+  assert.equal(M.tilde("/home/user2/x", "/home/u"), "/home/user2/x");
+  assert.equal(M.tilde("/mnt/x", ""), "/mnt/x");
 });
 
 test("sort setting: a known order, or name", () => {

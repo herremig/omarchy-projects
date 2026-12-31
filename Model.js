@@ -172,6 +172,13 @@ function machines(value) {
   return out
 }
 
+// A path as it is shown: ~ for the home folder at its start.
+function tilde(path, home) {
+  var p = String(path || ""), h = String(home || "").replace(/\/+$/, "")
+  if (h === "") return p
+  return p === h ? "~" : p.indexOf(h + "/") === 0 ? "~" + p.slice(h.length) : p
+}
+
 function shellQuote(text) {
   return "'" + String(text).replace(/'/g, "'\\''") + "'"
 }
