@@ -45,7 +45,8 @@ function byName(a, b) {
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
 // ahead, behind, toPush, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
-// same project wins. check is "" until a C line gives "ok", "findings" or
+// same project wins. toPush is the commits a U line or the upstream count
+// says no remote has. check is "" until a C line gives "ok", "findings" or
 // "failed", with how many findings. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
@@ -64,12 +65,12 @@ function parse(output) {
     return byGroup[key]
   }
 
-  var sizes = [], checks = []
+  var sizes = [], checks = [], unpushed = []
   for (var i = 0; i < lines.length; i++) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
       if (validName(f[1])) group(f[1])
-    } else if (f[0] === "P" && f.length >= 10 && f.length <= 14) {
+    } else if (f[0] === "P" && f.length >= 10 && f.length <= 13) {
       if (!validName(f[1]) || !validName(f[2]) || total >= MAX_PROJECTS) continue
       var path = f[1] + "/" + f[2]
       if (byPath["p:" + path]) continue
@@ -97,10 +98,10 @@ function parse(output) {
         check: "",
         findings: 0
       }
-      // Commits no remote has: ahead of the upstream, or on a branch that
-      // was never pushed, or on another branch. A repository without a
-      // remote has nowhere to push to; its git state says that instead.
-      if (p.gitState === "remote") p.toPush = Math.max(0, p.ahead, count(f[13], 0))
+      // Commits to push: ahead of the upstream, until a U line says more.
+      // A repository without a remote has nowhere to push to; its git state
+      // says that instead.
+      if (p.gitState === "remote") p.toPush = Math.max(0, p.ahead)
       byPath["p:" + path] = p
       g.projects.push(p)
       total++
@@ -112,7 +113,15 @@ function parse(output) {
       sizes.push(f)
     } else if (f[0] === "C" && f.length === 4) {
       checks.push(f)
+    } else if (f[0] === "U" && f.length === 3) {
+      unpushed.push(f)
     }
+  }
+  // Commits no remote has, on any branch: one that was never pushed has no
+  // upstream to be ahead of, and the branch checked out is not the only one.
+  for (var u = 0; u < unpushed.length; u++) {
+    var repo = byPath["p:" + unpushed[u][1]]
+    if (repo && repo.gitState === "remote") repo.toPush = Math.max(repo.toPush, count(unpushed[u][2], 0))
   }
   for (var c = 0; c < checks.length; c++) {
     var checked = byPath["p:" + checks[c][1]]

@@ -48,9 +48,10 @@ test("sorts by name and by size, and by name when not told", () => {
 });
 
 test("unpushed: ahead of the upstream, or commits no remote has; never for a repository without a remote", () => {
-  const line = (name, ahead, remote, unpushed) => ["P", "g", name, NOW, 1, "topic", 0, ahead, -1, "node", "", remote, "", unpushed].join("\t");
+  const line = (name, ahead, remote, unpushed) => ["P", "g", name, NOW, 1, "topic", 0, ahead, -1, "node", "", remote, ""].join("\t")
+    + (unpushed === "" ? "" : "\nU\tg/" + name + "\t" + unpushed);
   const g = M.parse([line("ahead", 2, 1, 2), line("never-pushed", -1, 1, 5), line("other-branch", 0, 1, 3), line("pushed", 0, 1, 0),
-    line("local", -1, 0, ""), line("odd", -1, 1, "x"), P("g", "old-scan", 0, { ahead: 4 })].join("\n"));
+    line("local", -1, 0, 7), line("odd", -1, 1, "x"), P("g", "old-scan", 0, { ahead: 4 }), "U\tg/nope\t3"].join("\n"));
   const by = Object.fromEntries(g[0].projects.map(p => [p.name, p.toPush]));
   assert.deepEqual(by, { ahead: 2, "never-pushed": 5, "other-branch": 3, pushed: 0, local: 0, odd: 0, "old-scan": 4 });
   assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["g:ahead,never-pushed,old-scan,other-branch"]);
@@ -209,7 +210,7 @@ test("page: only index.html is kept, and older lines have none", () => {
   assert.equal(pg("\t\t1\tindex.html").gitState, "remote");
   for (const bad of ["../index.html", "index.html/..", "run.sh", "Index.html x", ""]) assert.equal(pg("\t\t0\t" + bad).page, "", bad);
   assert.equal(pg("\tREADME.md\t1").page, "");
-  assert.equal(M.parse(P("work", "x") + "\t\t0\tindex.html\t0\textra").length, 0);
+  assert.equal(M.parse(P("work", "x") + "\t\t0\tindex.html\textra").length, 0);
 });
 
 test("columns are kept only for details some shown project has", () => {

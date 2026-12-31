@@ -23,12 +23,14 @@
 #
 # Output is tab-separated lines:
 #   G <group>
-#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1> <page> <unpushed>
+#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1> <page>
 #                                     readme is the README.md's file name, or empty;
 #                                     page is index.html when the project has one at its top, or empty;
-#                                     remote is whether the repository has any remote;
-#                                     unpushed is how many commits, on any local branch,
-#                                     are on none of its remotes (empty without a remote)
+#                                     remote is whether the repository has any remote
+#   U <group>/<project> <commits>     how many commits, on any local branch, are on
+#                                     none of the repository's remotes; only for one
+#                                     that has a remote. On its own line so that a
+#                                     panel from before it still reads the P lines.
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
 #   C <group>/<project> <ok|findings|failed> <findings>
@@ -152,8 +154,9 @@ one() {
   local page=""
   [[ -f $dir/index.html ]] && page=index.html
 
-  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page" "$unpushed"
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page"
+  [[ -n $unpushed ]] && printf 'U\t%s/%s\t%s\n' "$group" "$name" "$unpushed"
 }
 
 size() {

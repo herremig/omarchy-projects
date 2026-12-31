@@ -29,8 +29,8 @@ mkdir -p "$tmp/root/work/api" "$tmp/root/work/.hidden" "$tmp/root/.secret/x" "$t
 touch "$tmp/root/work/api/package.json" "$tmp/root/work/api/README.md" "$tmp/root/loose.txt"
 out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | sort)
 grep -q $'^G\tempty$' <<<"$out"
-grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0\t\t$' <<<"$out"
-grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0\t\t$' <<<"$out"
+grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0\t$' <<<"$out"
+grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0\t$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
@@ -55,12 +55,15 @@ grep -q 'FAIL (1)' <<<"$ran"
 # git state: a repository without a remote, then with one.
 git -C "$tmp/root/work/api" init -q 2>/dev/null
 touch "$tmp/root/work/api/index.html"
-grep -q $'^P\twork\tapi\t.*\tREADME.md\t0\tindex.html\t$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^P\twork\tapi\t.*\tREADME.md\t0\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 git -C "$tmp/root/work/api" remote add origin https://example.invalid/x.git
-grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1\tindex.html\t0$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 # A commit on a branch that was never pushed has no upstream to be ahead of, and still counts as unpushed.
 git -C "$tmp/root/work/api" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
-grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t[0-9]*\t-1\t-1\t.*\tindex.html\t1$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t[0-9]*\t-1\t-1\t.*\tindex.html$' <<<"$out"
+grep -q $'^U\twork/api\t1$' <<<"$out"
+[[ $(grep -c '^U' <<<"$out") -eq 1 ]]
 # checks: run once per project, again only when something in it changed.
 cat >"$tmp/checker" <<'CHECK'
 #!/usr/bin/env bash
