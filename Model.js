@@ -43,7 +43,7 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
+// ahead, behind, toPush, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
 // same project wins. check is "" until a C line gives "ok", "findings" or
 // "failed", with how many findings. `moved` are the <project>.moved-to-<machine> notes.
@@ -69,7 +69,7 @@ function parse(output) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
       if (validName(f[1])) group(f[1])
-    } else if (f[0] === "P" && f.length >= 10 && f.length <= 13) {
+    } else if (f[0] === "P" && f.length >= 10 && f.length <= 14) {
       if (!validName(f[1]) || !validName(f[2]) || total >= MAX_PROJECTS) continue
       var path = f[1] + "/" + f[2]
       if (byPath["p:" + path]) continue
@@ -92,10 +92,15 @@ function parse(output) {
         // "none": not a repository. Scans from before this was reported
         // only know a remote through the branch's upstream.
         gitState: f[4] !== "1" ? "none" : (f.length >= 12 ? f[11] === "1" : count(f[7], -1) >= 0) ? "remote" : "local",
+        toPush: 0,
         sizeKb: -1,
         check: "",
         findings: 0
       }
+      // Commits no remote has: ahead of the upstream, or on a branch that
+      // was never pushed, or on another branch. A repository without a
+      // remote has nowhere to push to; its git state says that instead.
+      if (p.gitState === "remote") p.toPush = Math.max(0, p.ahead, count(f[13], 0))
       byPath["p:" + path] = p
       g.projects.push(p)
       total++
@@ -191,7 +196,7 @@ function stats(groups, now) {
 function matchesFlag(p, flag, now) {
   if (flag === "week") return p.activity > 0 && now - p.activity < 7 * DAY
   if (flag === "dirty") return p.dirty > 0
-  if (flag === "unpushed") return p.ahead > 0
+  if (flag === "unpushed") return p.toPush > 0
   return true
 }
 
@@ -253,7 +258,7 @@ function view(groups, opts) {
       if (p.check) out.cols.check = true
       if (sideBranch(p)) out.cols.branch = true
       if (p.dirty > 0) out.cols.dirty = true
-      if (p.ahead > 0) out.cols.ahead = true
+      if (p.toPush > 0) out.cols.ahead = true
       if (p.behind > 0) out.cols.behind = true
       if (p.sizeKb > 0) sizeKb += p.sizeKb
       if (p.activity > latest) latest = p.activity

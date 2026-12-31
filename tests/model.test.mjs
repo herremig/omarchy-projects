@@ -25,7 +25,7 @@ test("parses groups, projects and sizes; a later size wins", () => {
   assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
   const api = g[2].projects.find(p => p.name === "api");
   assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
-    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", page: "", gitState: "remote", sizeKb: 4096, check: "", findings: 0 });
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", page: "", gitState: "remote", toPush: 0, sizeKb: 4096, check: "", findings: 0 });
   assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
 });
 
@@ -45,6 +45,16 @@ test("sorts by name and by size, and by name when not told", () => {
   assert.deepEqual(names(M.view(g, { sort: "nope" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "name" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "size" }))[2], "work:api,Web,zeta");
+});
+
+test("unpushed: ahead of the upstream, or commits no remote has; never for a repository without a remote", () => {
+  const line = (name, ahead, remote, unpushed) => ["P", "g", name, NOW, 1, "topic", 0, ahead, -1, "node", "", remote, "", unpushed].join("\t");
+  const g = M.parse([line("ahead", 2, 1, 2), line("never-pushed", -1, 1, 5), line("other-branch", 0, 1, 3), line("pushed", 0, 1, 0),
+    line("local", -1, 0, ""), line("odd", -1, 1, "x"), P("g", "old-scan", 0, { ahead: 4 })].join("\n"));
+  const by = Object.fromEntries(g[0].projects.map(p => [p.name, p.toPush]));
+  assert.deepEqual(by, { ahead: 2, "never-pushed": 5, "other-branch": 3, pushed: 0, local: 0, odd: 0, "old-scan": 4 });
+  assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["g:ahead,never-pushed,old-scan,other-branch"]);
+  assert.equal(M.stats(g, NOW).unpushed, 4);
 });
 
 test("sort setting: a known order, or name", () => {
@@ -199,7 +209,7 @@ test("page: only index.html is kept, and older lines have none", () => {
   assert.equal(pg("\t\t1\tindex.html").gitState, "remote");
   for (const bad of ["../index.html", "index.html/..", "run.sh", "Index.html x", ""]) assert.equal(pg("\t\t0\t" + bad).page, "", bad);
   assert.equal(pg("\tREADME.md\t1").page, "");
-  assert.equal(M.parse(P("work", "x") + "\t\t0\tindex.html\textra").length, 0);
+  assert.equal(M.parse(P("work", "x") + "\t\t0\tindex.html\t0\textra").length, 0);
 });
 
 test("columns are kept only for details some shown project has", () => {

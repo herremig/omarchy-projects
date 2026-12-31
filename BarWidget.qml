@@ -920,7 +920,7 @@ Panel {
       }
       PlainText {
         visible: root.shown.cols.ahead
-        text: row.project.ahead > 0 ? "\u{F005D}" + root.fmt(row.project.ahead) : ""
+        text: row.project.toPush > 0 ? "\u{F005D}" + root.fmt(row.project.toPush) : ""
         color: root.blue
         font.pixelSize: root.fs(Style.font.bodySmall)
         horizontalAlignment: Text.AlignRight
@@ -1879,9 +1879,9 @@ Panel {
           }
           PlainText {
             visible: !!parent.p.git
-            text: parent.p.ahead > 0 ? strings.tn("detail.ahead", parent.p.ahead).arg(root.fmt(parent.p.ahead))
+            text: parent.p.toPush > 0 ? strings.tn("detail.ahead", parent.p.toPush).arg(root.fmt(parent.p.toPush))
               : parent.p.ahead < 0 && parent.p.gitState === "remote" ? strings.t("detail.noUpstream") : ""
-            color: parent.p.ahead > 0 ? root.blue : root.dim
+            color: parent.p.toPush > 0 ? root.blue : root.dim
             font.pixelSize: root.fs(Style.font.bodySmall)
           }
           PlainText {

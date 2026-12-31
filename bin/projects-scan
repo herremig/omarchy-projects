@@ -23,10 +23,12 @@
 #
 # Output is tab-separated lines:
 #   G <group>
-#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1> <page>
+#   P <group> <project> <activity-epoch> <git 0|1> <branch> <dirty> <ahead> <behind> <kind> <readme> <remote 0|1> <page> <unpushed>
 #                                     readme is the README.md's file name, or empty;
 #                                     page is index.html when the project has one at its top, or empty;
-#                                     remote is whether the repository has any remote
+#                                     remote is whether the repository has any remote;
+#                                     unpushed is how many commits, on any local branch,
+#                                     are on none of its remotes (empty without a remote)
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
 #   C <group>/<project> <ok|findings|failed> <findings>
@@ -120,7 +122,7 @@ one() {
   activity=$(newest "$dir")
   [[ $activity -gt 0 ]] || activity=$(mtime "$dir")
 
-  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0
+  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0 unpushed=""
   if [[ -e $dir/.git ]] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
     git=1
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
@@ -133,6 +135,13 @@ one() {
     if counts=$(git -C "$dir" rev-list --left-right --count '@{upstream}...HEAD' 2>/dev/null); then
       read -r behind ahead <<<"$counts"
     fi
+    # A branch that was never pushed has no upstream to be ahead of, and
+    # the branch checked out is not the only one: count every commit that
+    # no remote has, as far as the last fetch or push knows.
+    if (( remote )); then
+      unpushed=$(git -C "$dir" rev-list --count --branches --not --remotes 2>/dev/null)
+      [[ $unpushed =~ ^[0-9]+$ ]] || unpushed=""
+    fi
   fi
 
   local readme="" candidate
@@ -143,8 +152,8 @@ one() {
   local page=""
   [[ -f $dir/index.html ]] && page=index.html
 
-  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page"
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page" "$unpushed"
 }
 
 size() {
