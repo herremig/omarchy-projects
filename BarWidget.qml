@@ -280,6 +280,7 @@ Panel {
 
   function scanDone() {
     root.forceSizes = false
+    root.resolvePendingCheck(true)
     if (root.again || root.procKey !== root.storeKey) {
       root.again = false
       if (root.opened) root.scan(false)
@@ -294,6 +295,7 @@ Panel {
     onExited: {
       var entry = root.store[root.procKey]
       if (!entry || !entry.loaded) root.put(root.procKey, { meta: cachedOut.text })
+      root.resolvePendingCheck(false)
     }
   }
 
@@ -360,6 +362,7 @@ Panel {
       root.pendingMove = null
       root.checkProject = null
       root.checkOutput = ""
+      root.pendingCheck = ""
       root.creating = false
     }
   }
@@ -376,6 +379,22 @@ Panel {
     root.checkProject = project
     checkReadProc.command = [root.cli, "show-check", root.projectsRoot, project.group, project.name]
     checkReadProc.running = true
+  }
+  // A check asked for by path before the projects were read (the panel
+  // reads them only when it opens): shown once a scan knows the project.
+  property string pendingCheck: ""
+  function findProject(path) {
+    for (var i = 0; i < root.groups.length; i++) {
+      var list = root.groups[i].projects
+      for (var j = 0; j < list.length; j++) if (list[j].path === path) return list[j]
+    }
+    return null
+  }
+  function resolvePendingCheck(last) {
+    if (root.pendingCheck === "") return
+    var project = root.remote ? null : root.findProject(root.pendingCheck)
+    if (project && project.check) { root.pendingCheck = ""; root.showCheck(project) }
+    else if (last) root.pendingCheck = ""
   }
   function hideCheck() {
     root.checkProject = null
@@ -654,17 +673,22 @@ Panel {
     // Open on what the check program said about a project:
     // `omarchy-shell herremig.projects check personal/notes`.
     function check(path: string): string {
-      for (var i = 0; i < root.groups.length; i++) {
-        var list = root.groups[i].projects
-        for (var j = 0; j < list.length; j++) {
-          if (list[j].path !== path) continue
-          if (!list[j].check || root.remote) return "no check for that"
-          root.open()
-          root.showCheck(list[j])
-          return "ok"
-        }
+      var project = root.remote ? null : root.findProject(path)
+      if (project) {
+        if (!project.check) return "no check for that"
+        root.open()
+        root.showCheck(project)
+        return "ok"
       }
-      return "no such project"
+      // Not read yet, or showing another machine: open on this one and
+      // show the check when the scan has it.
+      var parts = String(path || "").split("/")
+      if ((root.loaded && !root.remote) || parts.length !== 2 || !Model.validName(parts[0]) || !Model.validName(parts[1]))
+        return "no such project"
+      root.machine = ""
+      root.pendingCheck = path
+      root.open()
+      return "ok"
     }
     // Open with the filter filled in: `omarchy-shell herremig.projects find api`.
     function find(text: string): void {
