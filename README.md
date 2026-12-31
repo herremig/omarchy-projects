@@ -1,6 +1,6 @@
 # Projects for Omarchy
 
-A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder, with the ones you worked on most recently at the top.
+A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder and sorted by name, each with its git state, when you last worked on it and its size.
 
 ![The Projects panel: the Projects and Commands tabs, stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, check result, changes, age and size](docs/overview.png)
 

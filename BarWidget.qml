@@ -9,8 +9,8 @@ import "Model.js" as Model
 
 // Projects: a control center for ~/Projects/<group>/<project>.
 //
-// The bar icon opens a panel with one column per group, the most recently
-// worked on project first. Each row shows what kind of project it is, its
+// The bar icon opens a panel with one column per group, its projects sorted
+// by name. Each row shows what kind of project it is, its
 // branch, uncommitted and unpushed work, when it was last worked on and its
 // size. Typing filters; the tiles at the top narrow to projects active this
 // week, with uncommitted changes, or with commits to push.
