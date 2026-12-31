@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -45,6 +45,14 @@ test("sorts by name and by size, and by name when not told", () => {
   assert.deepEqual(names(M.view(g, { sort: "nope" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "name" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "size" }))[2], "work:api,Web,zeta");
+});
+
+test("sort setting: a known order, or name", () => {
+  assert.equal(M.sortSetting("recent"), "recent");
+  assert.equal(M.sortSetting(" Size "), "size");
+  assert.equal(M.sortSetting("nope"), "name");
+  assert.equal(M.sortSetting(undefined), "name");
+  assert.equal(M.SORTS[0], "name");
 });
 
 test("filter matches every word against group, name, branch and kind", () => {

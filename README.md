@@ -50,7 +50,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |
 
-Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter.
+Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter; the panel goes back to all projects in the usual order each time it opens. The `sort` setting changes that order.
 
 "Last worked on" is the newest file change in the project, leaving out `.git`, `node_modules`, virtualenvs and build caches, or the last commit when that is later. Sizes are measured in the background and reused for 15 minutes.
 
@@ -97,6 +97,7 @@ It lands in the center of the bar. Move it with `omarchy bar move herremig.proje
 ```bash
 omarchy bar set herremig.projects root ~/code     # projects folder; empty for ~/Projects
 omarchy bar set herremig.projects zoom 1.3 --json # panel size; 1 is the shell's own text size
+omarchy bar set herremig.projects sort recent     # the order the panel opens in: name (the default), recent or size
 omarchy bar set herremig.projects commands ~/notes/commands.md   # the Commands tab's file; empty for COMMANDS.md in the projects folder
 ```
 

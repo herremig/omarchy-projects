@@ -12,7 +12,7 @@ var MAX_MACHINES = 8
 
 var KINDS = ["dotnet", "rust", "go", "terraform", "azure", "python", "typescript", "node", "ruby",
   "docker", "notebook", "web", "shell", "docs", "folder"]
-var SORTS = ["recent", "name", "size"]
+var SORTS = ["name", "recent", "size"]
 var CHECKS = ["ok", "findings", "failed"]
 var FLAGS = ["all", "week", "dirty", "unpushed"]
 var THEME_COLORS = ["green", "red", "yellow", "blue", "cyan", "magenta", "orange"]
@@ -210,6 +210,12 @@ function matchesFilter(p, words) {
 // A branch worth showing: not the usual main one.
 function sideBranch(p) {
   return !!p.git && p.branch !== "" && p.branch !== "main" && p.branch !== "master"
+}
+
+// The `sort` setting: the order the panel opens in. By name when unfit.
+function sortSetting(value) {
+  var v = String(value || "").trim().toLowerCase()
+  return SORTS.indexOf(v) !== -1 ? v : "name"
 }
 
 function sorter(sort) {

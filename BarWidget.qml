@@ -60,6 +60,8 @@ Panel {
   // one, the panel asks for a name and makes an empty folder.
   readonly property var createWords: Model.checkCommand(setting("createCommand", ""), Quickshell.env("HOME"))
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
+  // sort: the order the panel opens in: "name", "recent" or "size".
+  readonly property string defaultSort: Model.sortSetting(setting("sort", "name"))
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
   readonly property int columnWidth: root.sp(470)
@@ -327,6 +329,9 @@ Panel {
       root.now = Date.now() / 1000
       root.cursor = -1
       root.tab = "projects"
+      // Every opening starts the same way: all projects, in the set order.
+      root.flag = "all"
+      root.sort = root.defaultSort
       root.scan(false)
       Qt.callLater(function() {
         if (!panel.loadedContent) return
