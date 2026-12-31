@@ -64,6 +64,10 @@ out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t[0-9]*\t-1\t-1\t.*\tindex.html$' <<<"$out"
 grep -q $'^U\twork/api\t1$' <<<"$out"
 [[ $(grep -c '^U' <<<"$out") -eq 1 ]]
+# git status that does not answer in time is unknown (-1), not clean.
+mkdir "$tmp/slow"; real_timeout=$(command -v timeout)
+printf '#!/bin/sh\ncase "$*" in *status*) exit 124 ;; esac\nexec %s "$@"\n' "$real_timeout" >"$tmp/slow/timeout"; chmod +x "$tmp/slow/timeout"
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t-1\t' < <(PATH="$tmp/slow:$PATH" XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 # checks: run once per project, again only when something in it changed.
 cat >"$tmp/checker" <<'CHECK'
 #!/usr/bin/env bash

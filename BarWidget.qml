@@ -925,7 +925,7 @@ Panel {
       }
       PlainText {
         visible: root.shown.cols.dirty
-        text: row.project.dirty > 0 ? "\u{F09DE}" + root.fmt(row.project.dirty) : ""
+        text: row.project.dirty > 0 ? "\u{F09DE}" + root.fmt(row.project.dirty) : row.project.dirty < 0 ? "\u{F09DE}?" : ""
         color: root.yellow
         font.pixelSize: root.fs(Style.font.bodySmall)
         horizontalAlignment: Text.AlignRight
@@ -1897,8 +1897,8 @@ Panel {
           PlainText {
             visible: !!parent.p.git
             text: parent.p.dirty > 0 ? strings.tn("detail.changes", parent.p.dirty).arg(root.fmt(parent.p.dirty))
-              : strings.t("detail.clean")
-            color: parent.p.dirty > 0 ? root.yellow : root.dim
+              : parent.p.dirty < 0 ? strings.t("detail.unknown") : strings.t("detail.clean")
+            color: parent.p.dirty !== 0 ? root.yellow : root.dim
             font.pixelSize: root.fs(Style.font.bodySmall)
           }
           PlainText {

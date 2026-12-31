@@ -42,7 +42,8 @@
 #   X <reason>                        the host could not be reached, with what
 #                                     ssh said; what precedes is the last scan
 #                                     that worked
-# ahead and behind are -1 when the branch has no upstream. Nothing here
+# ahead and behind are -1 when the branch has no upstream; dirty is -1 when
+# git status did not answer in time. Nothing here
 # changes a project: git runs without optional locks.
 set -u
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
@@ -151,7 +152,13 @@ one() {
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
     clean "$branch" || branch=""
     [[ -n $(git -C "$dir" remote 2>/dev/null) ]] && remote=1
-    dirty=$(limited 20 git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+    # -1 when git did not answer in time: unknown is not the same as clean.
+    local changes
+    if changes=$(limited 20 git -C "$dir" status --porcelain 2>/dev/null); then
+      dirty=$(printf '%s' "$changes" | grep -c '')
+    else
+      dirty=-1
+    fi
     local committed counts
     committed=$(git -C "$dir" log -1 --format=%ct 2>/dev/null)
     [[ $committed =~ ^[0-9]+$ && $committed -gt $activity ]] && activity=$committed

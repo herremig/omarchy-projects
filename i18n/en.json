@@ -41,6 +41,7 @@
     "other": "%1 uncommitted changes"
   },
   "detail.clean": "Clean",
+  "detail.unknown": "Changes unknown: git status took too long",
   "detail.ahead": {
     "one": "%1 commit to push",
     "other": "%1 commits to push"

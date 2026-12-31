@@ -79,6 +79,13 @@ test("settings that cannot be used are named; empty ones are not a problem", () 
   assert.equal(M.checkMissing("C\ta/b\tok\t0\n"), false);
 });
 
+test("uncommitted: an unknown count is kept apart from clean, and filed with the uncommitted", () => {
+  const g = M.parse([P("g", "clean"), P("g", "dirty", 0, { dirty: 2 }), P("g", "unknown", 0, { dirty: -1 }), P("g", "odd", 0, { dirty: "x" })].join("\n"));
+  assert.deepEqual(g[0].projects.map(p => p.dirty), [0, 2, -1, -1]);
+  assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["g:dirty,odd,unknown"]);
+  assert.equal(M.view(M.parse(P("g", "unknown", 0, { dirty: -1 })), {}).cols.dirty, true);
+});
+
 test("sort setting: a known order, or name", () => {
   assert.equal(M.sortSetting("recent"), "recent");
   assert.equal(M.sortSetting(" Size "), "size");
@@ -137,7 +144,7 @@ test("untrusted fields are bounded and stay plain data", () => {
   assert.equal(p.activity, 0);
   assert.equal(p.branch.length, 80);
   assert.ok(!/[\x00-\x1f]/.test(p.branch));
-  assert.equal(p.dirty, 0);
+  assert.equal(p.dirty, -1);
   assert.equal(p.ahead, -1);
   assert.equal(p.behind, -1);
   assert.equal(p.kind, "folder");

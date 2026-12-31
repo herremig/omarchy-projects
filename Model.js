@@ -81,7 +81,8 @@ function parse(output) {
         activity: count(f[3], 0),
         git: f[4] === "1",
         branch: cleanBranch(f[5]),
-        dirty: count(f[6], 0),
+        // -1: git status did not answer, so the changes are not known.
+        dirty: count(f[6], -1),
         ahead: count(f[7], -1),
         behind: count(f[8], -1),
         kind: KINDS.indexOf(f[9]) !== -1 ? f[9] : "folder",
@@ -204,7 +205,8 @@ function stats(groups, now) {
 
 function matchesFlag(p, flag, now) {
   if (flag === "week") return p.activity > 0 && now - p.activity < 7 * DAY
-  if (flag === "dirty") return p.dirty > 0
+  // Unknown counts with the uncommitted: it is not known to be clean.
+  if (flag === "dirty") return p.dirty !== 0
   if (flag === "unpushed") return p.toPush > 0
   return true
 }
@@ -317,7 +319,7 @@ function view(groups, opts) {
       if (p.page) out.cols.page = true
       if (p.check) out.cols.check = true
       if (sideBranch(p)) out.cols.branch = true
-      if (p.dirty > 0) out.cols.dirty = true
+      if (p.dirty !== 0) out.cols.dirty = true
       if (p.toPush > 0) out.cols.ahead = true
       if (p.behind > 0) out.cols.behind = true
       if (p.sizeKb > 0) sizeKb += p.sizeKb
