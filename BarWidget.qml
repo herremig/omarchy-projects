@@ -140,7 +140,7 @@ Panel {
   // ---- view
   property string filter: ""
   property string flag: "all"
-  property string sort: "recent"
+  property string sort: "name"
   readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now })
   property int cursor: -1
   property var pointed: null

@@ -225,7 +225,7 @@ function view(groups, opts) {
   opts = opts || {}
   var words = String(opts.filter || "").toLowerCase().split(/\s+/).filter(function(w) { return w.length > 0 })
   var flag = FLAGS.indexOf(opts.flag) !== -1 ? opts.flag : "all"
-  var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "recent"
+  var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "name"
   var now = Number(opts.now) || 0
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps

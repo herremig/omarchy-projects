@@ -30,7 +30,7 @@ test("parses groups, projects and sizes; a later size wins", () => {
 });
 
 test("most recently worked on comes first in each group", () => {
-  const v = M.view(M.parse(sample), { now: NOW });
+  const v = M.view(M.parse(sample), { sort: "recent", now: NOW });
   assert.deepEqual(names(v), ["empty:", "personal:notes", "work:Web,api,zeta"]);
   assert.deepEqual(v.flat.map(p => p.path), ["personal/notes", "work/Web", "work/api", "work/zeta"]);
   assert.equal(v.groups[2].first, 1);
@@ -39,8 +39,10 @@ test("most recently worked on comes first in each group", () => {
   assert.equal(v.maxKb, 10485760);
 });
 
-test("sorts by name and by size", () => {
+test("sorts by name and by size, and by name when not told", () => {
   const g = M.parse(sample);
+  assert.deepEqual(names(M.view(g))[2], "work:api,Web,zeta");
+  assert.deepEqual(names(M.view(g, { sort: "nope" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "name" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "size" }))[2], "work:api,Web,zeta");
 });
@@ -56,7 +58,7 @@ test("filter matches every word against group, name, branch and kind", () => {
 
 test("flags narrow to this week, uncommitted and unpushed", () => {
   const g = M.parse(sample);
-  assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:Web,api"]);
+  assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:api,Web"]);
   assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["work:api"]);
   assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["work:Web"]);
   assert.deepEqual(M.stats(g, NOW), { projects: 4, week: 2, dirty: 1, unpushed: 1, sizeKb: 10490356, sized: 3, gitRemote: 3, gitLocal: 0, gitNone: 1 });

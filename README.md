@@ -50,7 +50,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | Clear the filter, then close | | `Esc` |
 
-Sort by most recent, name or size with the buttons beside the filter.
+Projects are sorted by name. Sort by most recent or size instead with the buttons beside the filter.
 
 "Last worked on" is the newest file change in the project, leaving out `.git`, `node_modules`, virtualenvs and build caches, or the last commit when that is later. Sizes are measured in the background and reused for 15 minutes.
 
