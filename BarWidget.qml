@@ -1540,6 +1540,10 @@ Panel {
           spacing: root.sp(10)
           readonly property var m: root.pendingMove || ({ path: "", from: "", to: "" })
           readonly property bool archive: m.to === root.archiveKey
+          // The project as the last scan knows it, to say what state it is in.
+          readonly property var project: root.pendingMove ? root.findProject(m.path) : null
+          readonly property bool unsaved: !!project && project.dirty !== 0
+          readonly property bool unpushed: !!project && (project.toPush > 0 || project.gitState === "local")
 
           PlainText {
             width: parent.width
@@ -1556,6 +1560,24 @@ Panel {
             font.pixelSize: root.fs(Style.font.bodySmall)
             text: ask.archive ? strings.t("archive.body").arg(root.archiveRoot + "/" + ask.m.path + ".zip")
               : strings.t("move.body").arg(root.machineLabel(ask.m.from))
+          }
+          // Work that exists nowhere else goes into the zip with the rest,
+          // but it is worth knowing before the folder leaves this machine.
+          PlainText {
+            visible: ask.archive && (ask.unsaved || ask.unpushed)
+            width: parent.width
+            wrapMode: Text.WordWrap
+            color: root.yellow
+            font.pixelSize: root.fs(Style.font.bodySmall)
+            text: "\u{F0026} " + (ask.unsaved && ask.unpushed ? strings.t("archive.warn.both")
+              : ask.unsaved ? strings.t("archive.warn.dirty") : strings.t("archive.warn.unpushed"))
+          }
+          PlainText {
+            visible: ask.archive && !!ask.project && ask.project.sizeKb >= 0
+            width: parent.width
+            color: root.dim
+            font.pixelSize: root.fs(Style.font.bodySmall)
+            text: ask.project ? strings.t("archive.size").arg(root.sizeLabel(ask.project.sizeKb)) : ""
           }
           Row {
             spacing: root.sp(8)
