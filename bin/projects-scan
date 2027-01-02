@@ -291,7 +291,7 @@ where() {
 
 # Asks every machine at once what it has, then follows each note left here.
 away() {
-  local root remote_root=$2 tmp h kind path to hops state
+  local root remote_root=$2 tmp h kind path to state
   root=$(resolve "$1")
   shift 2
   mkdir -p "$cache_dir"
@@ -317,7 +317,7 @@ away() {
   while IFS=$'\t' read -r kind path to; do
     [[ $kind == M ]] && valid_host "$to" || continue
     state=gone
-    for hops in 1 2 3 4 5 6; do
+    for _ in 1 2 3 4 5 6; do
       if [[ -z ${up[$to]:-} ]]; then state=unknown; break; fi
       if [[ -n ${has["$to/$path"]:-} ]]; then state=here; break; fi
       [[ -n ${note["$to/$path"]:-} ]] || break

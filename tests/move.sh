@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The tilde in a root is for the programs to expand, not this shell.
+# shellcheck disable=SC2088
+#
 # Moves between this machine and a made-up second one: a folder with its own
 # home, reached through an ssh that only changes HOME. Run by tests/run.sh.
 set -euo pipefail
