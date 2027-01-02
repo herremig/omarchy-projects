@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, pins };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, rowOf, fitHints, pins };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -419,4 +419,24 @@ test("the create command runs alone in the runner", () => {
   assert.equal(a[2], M.MOVE_SCRIPT);
   assert.deepEqual(a.slice(4), ["$(id)", "The command failed", "Press any key to close", "create-project", "--profile=work"]);
   assert.equal(M.createArgs(M.checkCommand("create; rm -rf x", "/home/u")), null);
+});
+
+test("the cursor finds its project again after the rows change", () => {
+  const before = M.view(M.parse(sample), { now: NOW }).flat;
+  const path = before[1].path;
+  const after = M.view(M.parse(sample + "\n" + P("personal", "aaa")), { now: NOW }).flat;
+  assert.notEqual(after[1].path, path);
+  assert.equal(after[M.rowOf(after, path)].path, path);
+  assert.equal(M.rowOf(after, "work/gone"), -1);
+  assert.equal(M.rowOf(after, ""), -1);
+  assert.equal(M.rowOf([], path), -1);
+});
+
+test("only whole hints are shown in the room there is", () => {
+  const fit = w => M.fitHints("one \u00b7 two \u00b7 three", w, s => s.length);
+  assert.equal(fit(17), "one \u00b7 two \u00b7 three");
+  assert.equal(fit(16), "one \u00b7 two");
+  assert.equal(fit(3), "one");
+  assert.equal(fit(2), "");
+  assert.equal(fit(-5), "");
 });

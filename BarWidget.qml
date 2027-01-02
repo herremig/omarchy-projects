@@ -153,6 +153,10 @@ Panel {
   property string sort: "name"
   readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now, pinned: pinned })
   property int cursor: -1
+  // The project the cursor is on, so it stays there when the rows change.
+  property string cursorPath: ""
+  function noteCursor() { cursorPath = cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor].path : "" }
+  onCursorChanged: noteCursor()
   property var pointed: null
   readonly property var focused: pointed ? pointed
     : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
@@ -170,11 +174,14 @@ Panel {
 
   onShownChanged: {
     pointed = null
-    // A project that was just pinned or unpinned moved: go with it.
-    if (followPath !== "") {
-      for (var i = 0; i < shown.flat.length; i++) if (shown.flat[i].path === followPath) { cursor = i; break }
-    }
-    if (cursor >= shown.flat.length) cursor = shown.flat.length - 1
+    // The cursor stays on its project, or goes with one that was just pinned
+    // or unpinned; on none when that project is no longer shown, so a key
+    // never acts on another that took its row.
+    var path = followPath !== "" ? followPath : cursorPath
+    if (path !== "") cursor = Model.rowOf(shown.flat, path)
+    // Put on a row before there were any (a filter typed while the projects
+    // are still being read): it waits for that row's project.
+    noteCursor()
   }
 
   // ---- pinned projects: kept at the top of their group, in a file of
@@ -417,6 +424,7 @@ Panel {
   // The project whose check output is being read in the panel, and the text.
   property var checkProject: null
   property string checkOutput: ""
+  readonly property bool checkReading: checkReadProc.running
   function showCheck(project) {
     if (!project || !project.check || root.remote) return
     if (checkReadProc.running) return

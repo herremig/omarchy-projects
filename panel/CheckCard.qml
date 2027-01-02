@@ -57,7 +57,7 @@ ColumnLayout {
       id: checkBody
       width: checkScroll.width
       wrapMode: Text.Wrap
-      text: ctl.checkOutput !== "" ? ctl.checkOutput : checkReadProc.running ? "" : ctl.tr.t("check.none")
+      text: ctl.checkOutput !== "" ? ctl.checkOutput : ctl.checkReading ? "" : ctl.tr.t("check.none")
       color: ctl.checkOutput !== "" ? ctl.foreground : ctl.dim
     }
   }

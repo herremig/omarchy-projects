@@ -26,7 +26,11 @@ texts=$(cat "$here"/BarWidget.qml "$here"/panel/*.qml | grep -cE '(^|[^A-Za-z])T
 [[ $texts -eq 1 ]] || { echo "the panel must draw text with PanelText, found $texts bare Text items"; exit 1; }
 grep -A1 '^Text {' "$here/panel/PanelText.qml" | grep -q 'textFormat: Text.PlainText'
 # Each file reaches the widget through its own ctl, never an id from another file.
-! grep -nE '\b(root|strings)\.' "$here"/panel/*.qml
+# (An `if`, since `set -e` lets a failing `! command` pass.)
+ids=$(grep -oE '\bid: [A-Za-z]+' "$here/BarWidget.qml" | cut -d' ' -f2 | paste -sd'|')
+if grep -nE "(^|[^.A-Za-z_])($ids)\." "$here"/panel/*.qml | grep -vE '^[^:]*:[0-9]+: *//'; then
+  echo "a panel file uses an id that only BarWidget.qml has"; exit 1
+fi
 
 # The scanner against a made-up tree, hostile names included.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT

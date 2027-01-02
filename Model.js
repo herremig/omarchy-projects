@@ -476,6 +476,21 @@ function columnStep(groups, cursor, direction) {
   return cols[next].first + Math.min(row, cols[next].projects.length - 1)
 }
 
+// The row a project is on in a view's `flat`, -1 when it is not there.
+function rowOf(flat, path) {
+  if (!path) return -1
+  for (var i = 0; i < (flat || []).length; i++) if (flat[i].path === path) return i
+  return -1
+}
+
+// As many of a line's hints, separated by " \u00b7 ", as fit whole in `width`.
+// `measure` gives a text's width.
+function fitHints(text, width, measure) {
+  var hints = String(text || "").split(" \u00b7 ")
+  while (hints.length > 0 && measure(hints.join(" \u00b7 ")) > width) hints.pop()
+  return hints.join(" \u00b7 ")
+}
+
 // ---- moving a project to another machine
 
 // A path a move command is given: two plain segments, nothing a shell or an

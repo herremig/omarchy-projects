@@ -25,3 +25,6 @@
 
 - Dim text was heavier than normal text on light themes.
 - A row with every detail column showing ran into the next group.
+- The keyboard's row stays on its project when a rescan adds or removes others, where it used to land on whichever took its place.
+- A check that printed nothing says so again.
+- The mouse hints at the bottom are no longer cut off mid-word.

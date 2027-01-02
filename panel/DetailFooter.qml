@@ -71,6 +71,7 @@ Item {
   }
 
   Row {
+    id: details
     visible: !!ctl.focused && !footer.onCommands
     anchors.verticalCenter: parent.verticalCenter
     spacing: ctl.sp(14)
@@ -128,11 +129,20 @@ Item {
       color: ctl.dim
       font.pixelSize: ctl.fs(Style.font.bodySmall)
     }
-    PlainText {
-      text: ctl.remote ? ctl.tr.t("hint.mouse.remote") : ctl.tr.t("hint.mouse")
-      color: ctl.dim
-      font.pixelSize: ctl.fs(Style.font.caption)
-      anchors.verticalCenter: parent.verticalCenter
-    }
   }
+
+  // What the mouse does, in the room the details leave: whole hints only.
+  PlainText {
+    id: mouseHint
+    visible: details.visible
+    anchors.left: details.right
+    anchors.leftMargin: details.spacing
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    text: Model.fitHints(ctl.remote ? ctl.tr.t("hint.mouse.remote") : ctl.tr.t("hint.mouse"), width,
+      function(s) { return Math.ceil(hintMetrics.advanceWidth(s)) })
+    color: ctl.dim
+    font.pixelSize: ctl.fs(Style.font.caption)
+  }
+  FontMetrics { id: hintMetrics; font: mouseHint.font }
 }
