@@ -2,7 +2,7 @@
 
 A control center for your projects in the [Omarchy](https://omarchy.org) bar. Click the folder icon to see every project under `~/Projects`, grouped by its first-level folder and sorted by name, each with its git state, when you last worked on it and its size.
 
-![The Projects panel: the Projects and Commands tabs, stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, check result, changes, age and size](docs/overview.png)
+![The Projects panel: the Projects and Commands tabs, stat tiles, a filter box and one column of projects per group, each row showing its kind, git state, README, page, check result, installed parts, changes, age, size and a move icon; projects on another machine are dimmed](docs/overview.png)
 
 It expects this layout, where the first folder is the group and the second is the project:
 
@@ -130,6 +130,8 @@ Each name is a host `ssh` can reach without asking for a password (a key, and an
 ### Moving a project to another machine
 
 Click the folder icon at the end of a project's row, press `Ctrl+M`, or drag the project onto a machine button. The panel asks which machine, leaving out any that don't answer, and shows what it knows first: how much there is to copy, which programs are working in the folder, and what the project has installed. The move then runs in a terminal.
+
+![Moving a project: the machines to choose from, how much there is to copy, and what to do with its background job and command](docs/move.png)
 
 - Every file is copied and compared by checksum before the original is removed. If anything differs, or the connection drops, the original stays whole; run the move again to carry on.
 - A project that is already on the other machine is never overwritten.
