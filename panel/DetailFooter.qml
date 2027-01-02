@@ -16,7 +16,6 @@ Item {
 
   anchors.left: parent.left
   anchors.right: parent.right
-  anchors.bottom: parent.bottom
   height: ctl.sp(20)
   clip: true
 
@@ -64,7 +63,9 @@ Item {
     visible: !ctl.focused && !footer.onCommands
     anchors.verticalCenter: parent.verticalCenter
     width: parent.width - legend.width - ctl.sp(16)
-    text: ctl.remote ? ctl.tr.t("hint.remote") : ctl.machineList.length > 0 ? ctl.tr.t("hint.machines") : ctl.tr.t("hint")
+    text: ctl.tip !== "" ? ctl.tip
+      : Model.fitHints(ctl.remote ? ctl.tr.t("hint.remote") : ctl.machineList.length > 0 ? ctl.tr.t("hint.machines") : ctl.tr.t("hint"),
+        width, function(s) { return Math.ceil(hintMetrics.advanceWidth(s)) })
     color: ctl.dim
     font.pixelSize: ctl.fs(Style.font.caption)
     elide: Text.ElideRight
@@ -139,7 +140,8 @@ Item {
     anchors.leftMargin: details.spacing
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
-    text: Model.fitHints(ctl.remote ? ctl.tr.t("hint.mouse.remote") : ctl.tr.t("hint.mouse"), width,
+    elide: Text.ElideRight
+    text: ctl.tip !== "" ? ctl.tip : Model.fitHints(ctl.remote ? ctl.tr.t("hint.mouse.remote") : ctl.tr.t("hint.mouse"), width,
       function(s) { return Math.ceil(hintMetrics.advanceWidth(s)) })
     color: ctl.dim
     font.pixelSize: ctl.fs(Style.font.caption)

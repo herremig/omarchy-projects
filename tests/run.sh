@@ -9,8 +9,10 @@ bash -n "$here/bin/projects-scan"
 bash -n "$here/bin/open-markdown"
 bash -n "$here/bin/project-archive"
 bash -n "$here/bin/project-pin"
+bash -n "$here/bin/project-move"
+python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$here/bin/project-parts"
 # Lint the scripts where shellcheck is installed; CI always has it.
-if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning "$here"/bin/* "$here/tests/run.sh"; fi
+if command -v shellcheck >/dev/null 2>&1; then grep -lE '^#!.*bash' "$here"/bin/* "$here"/tests/*.sh | xargs shellcheck -S warning; fi
 # A README opens with the handler for markdown, whatever its contents look like.
 shim=$(mktemp -d)
 printf '#!/bin/sh\necho viewer.desktop\n' > "$shim/xdg-mime"; printf '#!/bin/sh\n' > "$shim/gtk-launch"; chmod +x "$shim"/*
@@ -54,7 +56,7 @@ grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
 [[ $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root" | grep -c '^[GPS]') -ge 5 ]]
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/other") ]]
 touch "$tmp/root/work/old.moved-to-laptop"
-grep -q $'^M\twork\told\tlaptop$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^M\twork\told\tlaptop\t[0-9]*$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 # The remote side of a scan, as SSH would run it: this file on bash's stdin.
 remote=$(cd "$tmp" && HOME="$tmp/root/.." bash -s -- remote-meta "$tmp/root" < "$here/bin/projects-scan")
 grep -q $'^P\twork\tapi\t' <<<"$remote"
@@ -161,4 +163,5 @@ mkdir -p "$p"; echo new >"$p/n"
 ! arch work/old "$tmp/archive" >/dev/null; [[ -f $p/n ]]
 ! compgen -G "$tmp/archive/work/.*partial*" >/dev/null
 rm -rf "$p"
+"$here/tests/move.sh"
 echo "all tests passed"

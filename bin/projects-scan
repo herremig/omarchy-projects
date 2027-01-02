@@ -5,6 +5,9 @@
 #   projects-scan meta <root> [host]            groups, projects, activity, git
 #   projects-scan sizes <root> [max-age] [host] disk use; silent when the cache
 #                                               is younger than max-age seconds
+#   projects-scan away <root> <remote-root> <host>...
+#                                               which machines answer, and where the
+#                                               projects moved off this one are now
 #   projects-scan cached <root> [host]          the last meta, sizes and checks results
 #   projects-scan checks <root> [program [args...]]
 #                                               runs "<program> [args...] <project-folder>"
@@ -31,7 +34,13 @@
 #                                     none of the repository's remotes; only for one
 #                                     that has a remote. On its own line so that a
 #                                     panel from before it still reads the P lines.
-#   M <group> <project> <machine>     a <project>.moved-to-<machine> note
+#   M <group> <project> <machine> <epoch>
+#                                     a <project>.moved-to-<machine> note, and its time
+#   H <host> <up|down>                whether a machine answered
+#   W <group>/<project> <host> <here|gone|unknown>
+#                                     where a moved project is, following the notes from
+#                                     machine to machine: seen there, not there, or that
+#                                     machine did not answer
 #   S <group>/<project> <kilobytes>
 #   C <group>/<project> <ok|findings|failed> <findings>
 #                                     the check program's result: failed when it
@@ -258,7 +267,7 @@ scan_meta() {
     for note in "$g"*.moved-to-*; do
       [[ -f $note ]] || continue
       name=${note##*/}
-      clean "$name" && printf 'M\t%s\t%s\t%s\n' "$group" "${name%.moved-to-*}" "${name##*.moved-to-}"
+      clean "$name" && printf 'M\t%s\t%s\t%s\t%s\n' "$group" "${name%.moved-to-*}" "${name##*.moved-to-}" "$(mtime "$note")"
     done
   done
   each_project one "$root" 8
@@ -266,6 +275,57 @@ scan_meta() {
 }
 
 scan_sizes() { each_project size "$1" 4; }
+
+# What is where under a root, by name only: D lines for projects, M for notes.
+where() {
+  local root=$1 f name group
+  for f in "$root"/*/*; do
+    name=${f##*/} group=${f%/*}; group=${group##*/}
+    clean "$group$name" || continue
+    if [[ -d $f ]]; then printf 'D\t%s/%s\n' "$group" "$name"
+    elif [[ $name == *.moved-to-* ]]; then printf 'M\t%s/%s\t%s\n' "$group" "${name%.moved-to-*}" "${name##*.moved-to-}"
+    fi
+  done
+  echo T
+}
+
+# Asks every machine at once what it has, then follows each note left here.
+away() {
+  local root remote_root=$2 tmp h kind path to state
+  root=$(resolve "$1")
+  shift 2
+  mkdir -p "$cache_dir"
+  tmp=$(mktemp -d "$cache_dir/away.XXXXXX")
+  for h in "$@"; do
+    valid_host "$h" || continue
+    limited 20 ssh "${ssh_opts[@]}" "$h" "bash -s -- remote-where $(printf '%q' "$remote_root")" <"$0" >"$tmp/$h" 2>/dev/null &
+  done
+  wait
+  local -A up has note
+  for h in "$@"; do
+    valid_host "$h" || continue
+    if [[ $(tail -n 1 "$tmp/$h") != T ]]; then printf 'H\t%s\tdown\n' "$h"; continue; fi
+    printf 'H\t%s\tup\n' "$h"
+    up[$h]=1
+    while IFS=$'\t' read -r kind path to; do
+      if [[ $kind == D ]]; then has["$h/$path"]=1
+      elif [[ $kind == M ]] && valid_host "$to"; then note["$h/$path"]=$to
+      fi
+    done <"$tmp/$h"
+  done
+  rm -rf "$tmp"
+  while IFS=$'\t' read -r kind path to; do
+    [[ $kind == M ]] && valid_host "$to" || continue
+    state=gone
+    for _ in 1 2 3 4 5 6; do
+      if [[ -z ${up[$to]:-} ]]; then state=unknown; break; fi
+      if [[ -n ${has["$to/$path"]:-} ]]; then state=here; break; fi
+      [[ -n ${note["$to/$path"]:-} ]] || break
+      to=${note["$to/$path"]}
+    done
+    printf 'W\t%s\t%s\t%s\n' "$path" "$to" "$state"
+  done < <(where "$root")
+}
 
 # A root as this machine sees it.
 resolve() {
@@ -391,6 +451,8 @@ cached) use_cache "${2:-}" "$host" && cat "$meta_cache" "$sizes_cache" "$checks_
 checks) use_cache "${2:-}" "" && shift 2 && checks "$root_arg" "$@" ;;
 show-check) use_cache "${2:-}" "" && kept_check show "${3:-}" "${4:-}" ;;
 open-check) use_cache "${2:-}" "" && kept_check open "${3:-}" "${4:-}" ;;
+away) away "${@:2}" ;;
+remote-where) root=$(resolve "${2:-}"); [[ -d $root ]] && where "$root" ;;
 remote-meta) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_meta "$root" ;;
 remote-sizes) root=$(resolve "${2:-}"); [[ -d $root ]] && scan_sizes "$root" ;;
 *) echo "usage: projects-scan meta <root> [host] | sizes <root> [max-age] [host] | cached <root> [host]" >&2; exit 2 ;;

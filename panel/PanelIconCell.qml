@@ -17,6 +17,8 @@ Item {
   property bool shown: false
   property string glyph: ""
   property color tint: ctl.dim
+  // What a click does, said at the bottom of the panel.
+  property string tip: ""
   signal entered()
   signal activated()
   Layout.preferredWidth: ctl.sp(22)
@@ -43,7 +45,10 @@ Item {
     visible: enabled
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
-    onContainsMouseChanged: if (containsMouse) cell.entered()
+    onContainsMouseChanged: {
+      if (containsMouse) { cell.entered(); ctl.tip = cell.tip }
+      else if (ctl.tip === cell.tip) ctl.tip = ""
+    }
     onClicked: cell.activated()
   }
 }

@@ -47,7 +47,8 @@ function byName(a, b) {
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
 // same project wins. toPush is the commits a U line or the upstream count
 // says no remote has. check is "" until a C line gives "ok", "findings" or
-// "failed", with how many findings. `moved` are the <project>.moved-to-<machine> notes.
+// "failed", with how many findings. `moved` are the
+// <project>.moved-to-<machine> notes: { name, to, at }.
 function parse(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
   var byGroup = {}
@@ -106,10 +107,10 @@ function parse(output) {
       byPath["p:" + path] = p
       g.projects.push(p)
       total++
-    } else if (f[0] === "M" && f.length === 4) {
+    } else if (f[0] === "M" && (f.length === 4 || f.length === 5)) {
       if (!validName(f[1]) || !validName(f[2]) || !validHost(f[3])) continue
       var mg = group(f[1])
-      if (mg && mg.moved.length < MAX_PROJECTS) mg.moved.push({ name: f[2], to: f[3] })
+      if (mg && mg.moved.length < MAX_PROJECTS) mg.moved.push({ name: f[2], to: f[3], at: count(f[4], 0) })
     } else if (f[0] === "S" && f.length === 3) {
       sizes.push(f)
     } else if (f[0] === "C" && f.length === 4) {
@@ -136,7 +137,11 @@ function parse(output) {
   }
 
   groups.sort(byName)
-  for (var m = 0; m < groups.length; m++) groups[m].moved.sort(byName)
+  for (var m = 0; m < groups.length; m++) {
+    // A note beside the project itself is out of date: it is here.
+    groups[m].moved = groups[m].moved.filter(function(n) { return !byPath["p:" + groups[m].name + "/" + n.name] })
+    groups[m].moved.sort(byName)
+  }
   return groups
 }
 
@@ -177,18 +182,6 @@ function tilde(path, home) {
   var p = String(path || ""), h = String(home || "").replace(/\/+$/, "")
   if (h === "") return p
   return p === h ? "~" : p.indexOf(h + "/") === 0 ? "~" + p.slice(h.length) : p
-}
-
-function shellQuote(text) {
-  return "'" + String(text).replace(/'/g, "'\\''") + "'"
-}
-
-// The command an SSH session runs to land in a project: cd there, then the
-// login shell. A root starting with ~/ is the home folder over there.
-function remoteCommand(root, path) {
-  var r = String(root || "")
-  var dir = r === "~" ? '"$HOME"' : r.indexOf("~/") === 0 ? '"$HOME"/' + shellQuote(r.slice(2)) : shellQuote(r)
-  return "cd " + dir + "/" + shellQuote(path) + ' && exec "${SHELL:-sh}" -l'
 }
 
 // Totals over every project, whatever is filtered.
@@ -246,8 +239,10 @@ function matchesFilter(p, words) {
   var state = p.gitState === "remote" ? "git-remote" : p.gitState === "local" ? "git-local" : p.gitState === "none" ? "no-git" : ""
   // check-ok, check-findings and check-failed too.
   if (p.check) state += " check-" + p.check
-  // And pinned.
+  // And pinned, installed and away.
   if (p.pinned) state += " pinned"
+  if (p.parts && p.parts.length > 0) state += " installed"
+  if (p.away) state += " away"
   var hay = (p.path + " " + p.branch + " " + p.kind + " " + state).toLowerCase()
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) === -1) return false
   return true
@@ -334,10 +329,11 @@ function view(groups, opts) {
   var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "name"
   var now = Number(opts.now) || 0
   var pinned = opts.pinned || {}
+  var parts = opts.parts || {}
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, parts: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
@@ -347,11 +343,13 @@ function view(groups, opts) {
       var copy = {}
       for (var k in p) copy[k] = p[k]
       copy.pinned = pinned["p:" + p.path] === true
+      copy.parts = parts["p:" + p.path] || []
       if (!matchesFlag(copy, flag, now) || !matchesFilter(copy, words)) continue
       kept.push(copy)
       if (p.readme) out.cols.readme = true
       if (p.page) out.cols.page = true
       if (p.check) out.cols.check = true
+      if (copy.parts.length > 0) out.cols.parts = true
       if (sideBranch(p)) out.cols.branch = true
       if (p.dirty !== 0) out.cols.dirty = true
       if (p.toPush > 0) out.cols.ahead = true
@@ -362,8 +360,8 @@ function view(groups, opts) {
     var moved = []
     var notes = groups[i].moved || []
     for (var q = 0; q < notes.length; q++) {
-      if (flag === "all" && matchesFilter({ path: groups[i].name + "/" + notes[q].name, branch: notes[q].to, kind: "" }, words))
-        moved.push(notes[q])
+      var note = awayNote(groups[i].name, notes[q], opts.away)
+      if (flag === "all" && matchesFilter({ path: note.path, branch: note.on, kind: "", away: true }, words)) moved.push(note)
     }
     if (kept.length === 0 && moved.length === 0 && narrowed) continue
     kept.sort(sorter(sort))
@@ -374,6 +372,75 @@ function view(groups, opts) {
     out.groups.push({ name: groups[i].name, projects: kept, moved: moved, sizeKb: sizeKb, latest: latest, first: kept.length ? kept[0].flat : -1 })
   }
   return out
+}
+
+// ---- what is installed, and what is on another machine
+
+var PARTS = ["job", "plugin", "command", "app"]
+var PART_STATES = ["failed", "running", "on", "off"]
+
+function part(type, state, name, hand) {
+  if (PARTS.indexOf(type) === -1 || typeof name !== "string" || name === "") return null
+  return { type: type, state: PART_STATES.indexOf(state) !== -1 ? state : "",
+    name: name.replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_NAME), hand: !!hand }
+}
+
+// What `project-parts list` printed: `byPath` is each project's parts,
+// { "p:<group>/<project>": [{ type, state, name, hand }] }, and `left` the
+// parts whose project is not on this machine, each with its `path`.
+function parts(output) {
+  var out = { byPath: {}, left: [] }
+  var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var f = lines[i].split("\t")
+    if (!(f[0] === "I" && f.length === 6) && !(f[0] === "O" && f.length === 5)) continue
+    var found = part(f[2], f[3], f[4], f[5] === "1")
+    if (!found || !movable(f[1])) continue
+    if (f[0] === "O") {
+      found.path = f[1]
+      if (out.left.length < 100) out.left.push(found)
+    } else {
+      var list = out.byPath["p:" + f[1]] || (out.byPath["p:" + f[1]] = [])
+      if (list.length < 50) list.push(found)
+    }
+  }
+  return out
+}
+
+// The one state to show for a project's parts: the one most worth knowing.
+function partsState(list) {
+  for (var s = 0; s < PART_STATES.length; s++)
+    for (var i = 0; i < (list || []).length; i++) if (list[i].state === PART_STATES[s]) return PART_STATES[s]
+  return ""
+}
+
+// What `projects-scan away` printed: `hosts` says which machines answered,
+// { host: "up" | "down" }, and `where` the machine each moved project is on,
+// { "p:<path>": { on, state } } with state "here", "gone" or "unknown".
+function away(output) {
+  var out = { hosts: {}, where: {} }
+  var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var f = lines[i].split("\t")
+    if (f[0] === "H" && f.length === 3 && validHost(f[1])) out.hosts[f[1]] = f[2] === "up" ? "up" : "down"
+    else if (f[0] === "W" && f.length === 4 && validHost(f[2]))
+      out.where["p:" + f[1]] = { on: f[2], state: f[3] === "here" || f[3] === "gone" ? f[3] : "unknown" }
+  }
+  return out
+}
+
+// A moved note with where the project is now, as far as is known.
+function awayNote(group, note, known) {
+  var path = group + "/" + note.name
+  var w = known && known.where ? known.where["p:" + path] : null
+  return { name: note.name, path: path, to: note.to, at: note.at || 0, on: w ? w.on : note.to, state: w ? w.state : "unknown" }
+}
+
+// Whether a project that is away can be brought back: it is on a machine
+// this one lists, which has not failed to answer and has not lost it.
+function canBring(note, hosts, known) {
+  return !!note && movable(note.path) && note.state !== "gone" && (hosts || []).indexOf(note.on) !== -1
+    && !(known && known.hosts && known.hosts[note.on] === "down")
 }
 
 // How long ago, as a count and a unit the panel has a string for.
@@ -418,7 +485,8 @@ function parseThemeColors(text) {
 
 // What a key does on the projects tab, as the name of an action. `mode` is
 // "list", or what is in front of it: "check" (a check's output), "confirm"
-// (the question before a move or an archive) or "help" (the list of keys);
+// (the question before an archive), "move" (the choices for a move) or "help"
+// (the list of keys, or of what a project has installed);
 // those take every key, and answer "none" for the ones that do nothing.
 // `key` is a name such as "Down", "Return" or "K"; `mods` is { ctrl, shift,
 // alt }; `filterEmpty` lets "?" ask for the keys instead of being typed.
@@ -435,6 +503,14 @@ function keyAction(mode, key, mods, filterEmpty) {
     if (key === "PageDown") return "page-down"
     if (key === "PageUp") return "page-up"
     return "none"
+  }
+  if (mode === "move") {
+    if (enter) return "yes"
+    if (key === "Escape") return "no"
+    if (key === "Tab") return "next-target"
+    if (key === "Backtab") return "previous-target"
+    if (key === "1" || key === "2" || key === "3") return "parts-" + key
+    return key === "B" ? "build" : "none"
   }
   if (mode === "confirm") return enter ? "yes" : key === "Escape" ? "no" : "none"
   if (mode === "help") return key === "Escape" || enter || key === "?" || (key === "H" && ctrl) ? "close" : "none"
@@ -455,6 +531,7 @@ function keyAction(mode, key, mods, filterEmpty) {
   if (ctrl && key === "K") return "check"
   if (ctrl && key === "N") return "new"
   if (ctrl && key === "P") return "pin"
+  if (ctrl && key === "M") return "move"
   if (ctrl && key === "Delete") return "archive"
   return ""
 }
@@ -571,6 +648,50 @@ function moveArgs(program, path, from, to, local, messages) {
   var m = messages || {}
   return ["bash", "-c", MOVE_SCRIPT, "move", String(m.ok || "Moved."), String(m.failed || "The move did not finish"),
     String(m.key || "Press any key to close"), program, path, from === "" ? local : from, to === "" ? local : to]
+}
+
+// What `project-move plan` printed about a project, or null when it is not
+// that: { parts, busy, sizeKb, skipKb, blind }, blind when the machine it is
+// on could not say what is installed.
+function movePlan(text) {
+  var raw
+  try { raw = JSON.parse(String(text || "").slice(0, MAX_INPUT)) } catch (e) { return null }
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.parts)) return null
+  var list = []
+  for (var i = 0; i < raw.parts.length && i < 50; i++) {
+    var p = raw.parts[i] ? part(raw.parts[i].type, raw.parts[i].state, raw.parts[i].name, raw.parts[i].hand) : null
+    if (p) list.push(p)
+  }
+  return { parts: list, blind: raw.blind === true,
+    busy: (Array.isArray(raw.busy) ? raw.busy : []).slice(0, 8).map(function(b) { return String(b).replace(/[\x00-\x1f\x7f]/g, "").slice(0, 40) }),
+    sizeKb: count(raw.sizeKb, -1), skipKb: count(raw.skipKb, 0) }
+}
+
+// What to do with what a project has installed: nothing, take it off the
+// machine it leaves, or that and set it up on the other.
+var PART_CHOICES = ["setup", "off", "leave"]
+
+// Whether there is a choice to make: parts a move can do something about.
+function asksParts(plan) {
+  return !!plan && plan.parts.some(function(p) { return !p.hand })
+}
+
+// What to run in a terminal for a move by bin/project-move, as an argument
+// list, or null when any part is unfit. `m` is { path, from, to, parts,
+// nobuild, busy }.
+function projectMoveArgs(program, root, remoteRoot, m, local, messages) {
+  if (!program || !root || !remoteRoot || !m || !movable(m.path) || !canMove(m.from, m.to) || !validHost(local)) return null
+  if (PART_CHOICES.indexOf(m.parts) === -1) return null
+  var t = messages || {}
+  return ["bash", "-c", MOVE_SCRIPT, "move", String(t.ok || "Moved."), String(t.failed || "The move did not finish"),
+    String(t.key || "Press any key to close"), program, "run", root, remoteRoot, m.path, m.from, m.to, local,
+    m.parts, m.nobuild ? "nobuild" : "all"].concat(m.busy ? ["busy-ok"] : [])
+}
+
+// The plugin's version, from its manifest.
+function version(text) {
+  try { var v = JSON.parse(String(text || "")).version } catch (e) { return "" }
+  return /^[0-9A-Za-z.+-]{1,32}$/.test(String(v || "")) ? String(v) : ""
 }
 
 // ---- adding a project

@@ -36,9 +36,9 @@ Panel {
   readonly property var machineList: Model.machines(setting("machines", []))
   // remoteRoot: the projects folder on those machines; ~/ is the home there.
   readonly property string remoteRoot: Model.remoteRootPath(setting("remoteRoot", "~/Projects")) || "~/Projects"
-  // moveCommand: a program that moves a project between machines, run as
-  // `<program> <group>/<project> <from-machine> <to-machine>`. With it set,
-  // a project can be dragged onto a machine button. None by default.
+  // moveCommand: a program of your own to move projects with, run as
+  // `<program> <group>/<project> <from-machine> <to-machine>`. bin/project-move
+  // when empty, which also takes care of what a project has installed.
   readonly property string moveProgram: Model.moveProgram(setting("moveCommand", ""), home)
   // checkCommand: a program run as `<program> [args...] <project-folder>` for
   // each project here whose files changed since its last run.
@@ -54,12 +54,15 @@ Panel {
   // terminal in the projects folder, where it asks what it needs. Without
   // one, the panel asks for a name and makes an empty folder.
   readonly property var createWords: Model.checkCommand(setting("createCommand", ""), home)
-  readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
+  readonly property bool customMover: moveProgram !== ""
+  readonly property bool canMove: localName !== "" && machineList.length > 0
+  readonly property string mover: Qt.resolvedUrl("bin/project-move").toString().replace(/^file:\/\//, "")
+  readonly property string partsFinder: Qt.resolvedUrl("bin/project-parts").toString().replace(/^file:\/\//, "")
   // sort: the order the panel opens in: "name", "recent" or "size".
   readonly property string defaultSort: Model.sortSetting(setting("sort", "name"))
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
-  readonly property int columnWidth: root.sp(470)
+  readonly property int columnWidth: root.sp(530)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
   // Settings that hold something unusable are ignored; the panel says which.
@@ -151,7 +154,8 @@ Panel {
   property string filter: ""
   property string flag: "all"
   property string sort: "name"
-  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now, pinned: pinned })
+  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now, pinned: pinned,
+    parts: remote ? null : partsInfo.byPath, away: remote ? null : awayInfo })
   property int cursor: -1
   // The project the cursor is on, so it stays there when the rows change.
   property string cursorPath: ""
@@ -182,6 +186,51 @@ Panel {
     // Put on a row before there were any (a filter typed while the projects
     // are still being read): it waits for that row's project.
     noteCursor()
+  }
+
+  // ---- what is installed here, which machines answer, and where the
+  // projects moved off this one are. Read beside each scan.
+  property string partsText: ""
+  readonly property var partsInfo: Model.parts(partsText)
+  property string awayText: ""
+  readonly property var awayInfo: Model.away(awayText)
+  function look() {
+    if (!partsProc.running) partsProc.running = true
+    if (machineList.length > 0 && !awayProc.running) awayProc.running = true
+  }
+  Process {
+    id: partsProc
+    command: ["python3", "-I", root.partsFinder, "list", root.projectsRoot]
+    stdout: StdioCollector { id: partsOut; waitForEnd: true }
+    onExited: root.partsText = partsOut.text
+  }
+  Process {
+    id: awayProc
+    command: [root.cli, "away", root.projectsRoot, root.remoteRoot].concat(root.machineList)
+    stdout: StdioCollector { id: awayOut; waitForEnd: true }
+    onExited: root.awayText = awayOut.text
+  }
+  // The parts being read in the panel: { path, items }, path "" for leftovers.
+  property var partsShown: null
+  function showParts(path, items) { partsShown = { path: path, items: items } }
+  function partsColor(state) { return state === "failed" ? orange : state === "running" || state === "on" ? green : soft }
+  function partLabel(p) {
+    var name = strings.t("part." + p.type) + " " + p.name
+    return p.state !== "" ? strings.t("part.with").arg(name).arg(strings.t("part.state." + p.state)) : name
+  }
+  // What the icon under the pointer does.
+  property string tip: ""
+
+  // ---- about
+  property string version: ""
+  readonly property string homePage: "https://github.com/herremig/omarchy-projects"
+  readonly property string installCommand: "omarchy plugin add " + homePage + " --enable"
+  function copyInstall() { Quickshell.execDetached(["wl-copy", "--", root.installCommand]) }
+  function openHome() { Quickshell.execDetached(["xdg-open", root.homePage]); root.close() }
+  FileView {
+    path: Qt.resolvedUrl("manifest.json").toString().replace(/^file:\/\//, "")
+    printErrors: false
+    onLoaded: root.version = Model.version(text())
   }
 
   // ---- pinned projects: kept at the top of their group, in a file of
@@ -299,6 +348,10 @@ Panel {
     return s ? strings.t("size").arg(fmt(s.value, s.decimals)).arg(s.unit) : strings.t("size.unknown")
   }
 
+  function dayText(then) {
+    return new Date(then * 1000).toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+  }
+
   function dateText(then) {
     if (!(then > 0)) return strings.t("age.never")
     return new Date(then * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
@@ -315,6 +368,7 @@ Panel {
 
   function scan(force) {
     if (force) root.forceNext = true
+    root.look()
     if (metaProc.running || sizesProc.running || checksProc.running) {
       root.again = root.again || !!force || root.procKey !== root.storeKey
       return
@@ -416,6 +470,8 @@ Panel {
       root.pendingCheck = ""
       root.creating = false
       root.helping = false
+      root.partsShown = null
+      root.tip = ""
     }
   }
 
@@ -530,14 +586,8 @@ Panel {
   // root. Arguments go straight to the program, never through a shell.
   function launch(project, how) {
     if (!project) return
-    if (root.remote) {
-      // Only a terminal reaches another machine: an SSH session in the folder.
-      if (how !== "terminal" || !Model.validHost(root.machine)) return  // a README there has no program here
-      Quickshell.execDetached(["omarchy-launch-terminal", "--", "ssh", "-t", root.machine,
-        Model.remoteCommand(root.remoteRoot, project.path)])
-      root.close()
-      return
-    }
+    // One on another machine is not opened from here: bring it back first.
+    if (root.remote) return
     // Read in the panel, which stays open for it.
     if (how === "check") { root.showCheck(project); return }
     var dir = root.projectsRoot + "/" + project.path
@@ -583,6 +633,7 @@ Panel {
     names[Qt.Key_Tab] = "Tab"; names[Qt.Key_Backtab] = "Backtab"; names[Qt.Key_F1] = "F1"
     names[Qt.Key_Delete] = "Delete"; names[Qt.Key_Question] = "?"
     names[Qt.Key_E] = "E"; names[Qt.Key_H] = "H"; names[Qt.Key_I] = "I"; names[Qt.Key_K] = "K"
+    names[Qt.Key_B] = "B"; names[Qt.Key_M] = "M"; names[Qt.Key_1] = "1"; names[Qt.Key_2] = "2"; names[Qt.Key_3] = "3"
     names[Qt.Key_N] = "N"; names[Qt.Key_O] = "O"; names[Qt.Key_P] = "P"; names[Qt.Key_R] = "R"
     return names
   }
@@ -590,7 +641,7 @@ Panel {
   function keyAction(event, filterEmpty) {
     // Left and Right swap where the columns run right to left.
     var name = root.keyNames[Util.readingKey(event)] || ""
-    var mode = root.helping ? "help" : root.checkProject ? "check" : root.pendingMove ? "confirm" : "list"
+    var mode = root.helping || root.partsShown ? "help" : root.moving ? "move" : root.checkProject ? "check" : root.pendingMove ? "confirm" : "list"
     return Model.keyAction(mode, name, {
       ctrl: !!(event.modifiers & Qt.ControlModifier), shift: !!(event.modifiers & Qt.ShiftModifier),
       alt: !!(event.modifiers & Qt.AltModifier) }, filterEmpty)
@@ -625,8 +676,47 @@ Panel {
   property var dragProject: null
   property point dragPos: Qt.point(0, 0)
   property var dropTarget: null
-  // A move waiting for a yes: { path, from, to }, machines as "" or a host.
+  // A move waiting for a yes: { path, from, to }, machines as "" or a host,
+  // `to` null until one is picked. An archive has archiveKey for `to`.
   property var pendingMove: null
+  readonly property bool moving: pendingMove !== null && pendingMove.to !== archiveKey
+  // What bin/project-move says about the project, and the choices made.
+  property var movePlan: null
+  property string movePlanError: ""
+  property string moveParts: ""
+  property bool moveNoBuild: false
+  readonly property bool moveReady: moving && pendingMove.to !== null
+    && (pendingMove.to === "" || awayInfo.hosts[pendingMove.to] !== "down")
+    && (customMover || (movePlan !== null && (moveParts !== "" || !Model.asksParts(movePlan))))
+  property string planFor: ""
+  function readPlan() {
+    if (planProc.running || !moving || customMover) return
+    planFor = pendingMove.from + "\t" + pendingMove.path
+    planProc.command = [mover, "plan", projectsRoot, remoteRoot, pendingMove.path, pendingMove.from]
+    planProc.running = true
+  }
+  Process {
+    id: planProc
+    stdout: StdioCollector { id: planOut; waitForEnd: true }
+    stderr: StdioCollector { id: planErr; waitForEnd: true }
+    onExited: function(code) {
+      if (!root.moving) return
+      // The card was closed and opened on another project meanwhile.
+      if (root.planFor !== root.pendingMove.from + "\t" + root.pendingMove.path) { Qt.callLater(root.readPlan); return }
+      root.movePlan = code === 0 ? Model.movePlan(planOut.text) : null
+      if (!root.movePlan) root.movePlanError = Model.checkText(planErr.text).split("\n").pop().slice(0, 200) || String(code)
+    }
+  }
+  function pickTarget(key) {
+    if (moving) pendingMove = { path: pendingMove.path, from: pendingMove.from, to: key }
+  }
+  function cycleTarget(direction) {
+    if (!moving || pendingMove.from !== "") return
+    var up = machineList.filter(function(m) { return root.awayInfo.hosts[m] !== "down" })
+    if (up.length === 0) return
+    var at = up.indexOf(pendingMove.to)
+    pickTarget(up[at < 0 ? (direction > 0 ? 0 : up.length - 1) : (at + direction + up.length) % up.length])
+  }
 
   function machineLabel(key) {
     return key === root.archiveKey ? strings.t("archive.label") : key === "" ? (root.localName !== "" ? root.localName : strings.t("machine.local")) : key
@@ -638,7 +728,7 @@ Panel {
     var over = panel.loadedContent ? panel.loadedContent.machineAt(point) : null
     root.dropTarget = over === null ? null
       : over === root.archiveKey ? (root.canArchive && !root.remote ? over : null)
-      : root.canDrag && Model.canMove(root.machine, over) ? over : null
+      : root.canMove && Model.canMove(root.machine, over) && root.awayInfo.hosts[over] !== "down" ? over : null
   }
 
   function dragEnd() {
@@ -649,11 +739,17 @@ Panel {
     root.dropTarget = null
   }
 
+  // `to` null asks which machine.
   function askMove(path, from, to) {
-    if (!root.canDrag || !Model.movable(path) || !Model.canMove(from, to)) return false
-    if (to !== "" && root.machineList.indexOf(to) === -1) return false
+    if (!root.canMove || !Model.movable(path) || (to === null ? from !== "" : !Model.canMove(from, to))) return false
+    if (to && root.machineList.indexOf(to) === -1) return false
     if (from !== "" && root.machineList.indexOf(from) === -1) return false
+    root.movePlan = null
+    root.movePlanError = ""
+    root.moveParts = ""
+    root.moveNoBuild = false
     root.pendingMove = { path: path, from: from, to: to }
+    root.readPlan()
     return true
   }
 
@@ -667,13 +763,17 @@ Panel {
   // The move runs in a terminal, where its progress and any error show.
   function confirmMove() {
     var m = root.pendingMove
+    if (!m || (root.moving && !root.moveReady)) return
     root.pendingMove = null
-    if (!m) return
     var args = m.to === root.archiveKey
       ? Model.archiveArgs(root.archiver, root.projectsRoot, m.path, root.archiveRoot,
         { ok: strings.t("archive.done"), failed: strings.t("archive.failed"), key: strings.t("move.key") })
-      : Model.moveArgs(root.moveProgram, m.path, m.from, m.to, root.localName,
-      { ok: strings.t("move.done"), failed: strings.t("move.failed"), key: strings.t("move.key") })
+      : root.customMover ? Model.moveArgs(root.moveProgram, m.path, m.from, m.to, root.localName,
+        { ok: strings.t("move.done"), failed: strings.t("move.failed"), key: strings.t("move.key") })
+      : Model.projectMoveArgs(root.mover, root.projectsRoot, root.remoteRoot,
+        { path: m.path, from: m.from, to: m.to, parts: root.moveParts || "leave", nobuild: root.moveNoBuild,
+          busy: root.movePlan.busy.length > 0 }, root.localName,
+        { ok: strings.t("move.done"), failed: strings.t("move.failed"), key: strings.t("move.key") })
     if (!args) return
     Quickshell.execDetached(["omarchy-launch-terminal", "--"].concat(args))
     root.close()
@@ -683,13 +783,6 @@ Panel {
     var all = [""].concat(root.machineList)
     if (all.length < 2) return
     root.machine = all[(all.indexOf(root.machine) + direction + all.length) % all.length]
-  }
-
-  // A moved note points at the machine the project went to: show it there.
-  function follow(note) {
-    if (root.machineList.indexOf(note.to) === -1) return
-    root.machine = note.to
-    if (panel.loadedContent) panel.loadedContent.field.text = note.name
   }
 
   readonly property string unreachableText: scanInfo.reason !== ""
@@ -726,12 +819,21 @@ Panel {
       return "ok"
     }
     // Ask to move a project from the machine it is listed on to another:
-    // `omarchy-shell herremig.projects move work/api macbook`. Opens the panel
-    // on its confirmation; nothing moves until that is answered there.
+    // `omarchy-shell herremig.projects move work/api macbook`; an empty name
+    // asks which. Opens the panel on its choices; nothing moves until they
+    // are confirmed there.
     function move(path: string, to: string): string {
-      var target = to === root.localName ? "" : to
-      if (!root.canDrag) return "no move command set"
+      var target = to === root.localName ? "" : to === "" && !root.remote ? null : to
+      if (!root.canMove) return "no other machines set"
       if (!root.askMove(path, root.machine, target)) return "cannot move that"
+      root.open()
+      return "ok"
+    }
+    // Ask to bring a project back from another machine to this one:
+    // `omarchy-shell herremig.projects bring work/api laptop`.
+    function bring(path: string, from: string): string {
+      if (!root.canMove) return "no other machines set"
+      if (!root.askMove(path, from, "")) return "cannot bring that back"
       root.open()
       return "ok"
     }

@@ -34,7 +34,7 @@ Column {
         { k: "F1", t: "help.commands" }, { k: "Ctrl+I", t: "help.page" },
         { k: "Ctrl+R", t: "help.rescan" }, { k: "Ctrl+K", t: "help.check" },
         { k: "Ctrl+N", t: "help.new" }, { k: "Ctrl+Delete", t: "help.archive" },
-        { k: "Ctrl+P", t: "help.pin" }, { k: "", t: "help.none" },
+        { k: "Ctrl+P", t: "help.pin" }, { k: "Ctrl+M", t: "help.moveTo" },
         { k: "?", t: "help.help" }, { k: "Esc", t: "help.back" }
       ]
       delegate: PlainText {
@@ -52,14 +52,14 @@ Column {
     Repeater {
       model: ["help.move", "help.terminal", "help.column", "help.files", "help.group", "help.editor", "help.machine",
         "help.readme", "help.commands", "help.page", "help.rescan", "help.check", "help.new", "help.archive",
-        "help.pin", "help.none", "help.help", "help.back"]
+        "help.pin", "help.moveTo", "help.help", "help.back"]
       delegate: PlainText {
         required property string modelData
         required property int index
         Layout.column: (index % 2) * 2 + 1
         Layout.row: Math.floor(index / 2)
         Layout.fillWidth: true
-        text: modelData === "help.none" ? "" : ctl.tr.t(modelData)
+        text: ctl.tr.t(modelData)
         elide: Text.ElideRight
         font.pixelSize: ctl.fs(Style.font.bodySmall)
       }

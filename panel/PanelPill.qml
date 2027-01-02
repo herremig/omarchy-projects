@@ -17,12 +17,13 @@ Rectangle {
   // For a machine button: the machine it stands for, "" being this one.
   property var machineKey: null
   readonly property bool dropOk: machineKey !== null && ctl.dragProject !== null
-    && (machineKey === ctl.archiveKey ? ctl.canArchive && !ctl.remote : ctl.canDrag && Model.canMove(ctl.machine, machineKey))
+    && (machineKey === ctl.archiveKey ? ctl.canArchive && !ctl.remote : ctl.canMove && Model.canMove(ctl.machine, machineKey))
   readonly property bool dropHot: dropOk && ctl.dropTarget === machineKey
   signal clicked()
   implicitWidth: pillText.implicitWidth + ctl.sp(20)
   implicitHeight: ctl.sp(26)
   radius: Style.cornerRadius
+  opacity: enabled ? 1 : 0.45
   color: dropHot ? Qt.alpha(ctl.green, 0.35) : dropOk ? Qt.alpha(ctl.green, 0.12)
     : selected ? Qt.alpha(ctl.accent, 0.22) : pillMouse.containsMouse ? Style.hoverFill : "transparent"
   border.width: Math.max(1, ctl.sp(dropOk ? 2 : 1))

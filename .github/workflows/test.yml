@@ -16,6 +16,6 @@ jobs:
         with:
           node-version: 22
       - name: Tools the tests use
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck zip unzip
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck zip unzip rsync
       - name: Run the tests
         run: tests/run.sh
