@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# open-terminal [--print] <folder>: open the default terminal in a folder.
+#
+# omarchy-launch-terminal does this, except for Ghostty: when Ghostty is
+# already running, a second launch only asks it for another window and the
+# folder is lost. Its own +new-window passes the folder on, so that is used
+# while it runs. --print shows the command instead of running it.
+set -u
+print=0
+[[ ${1:-} == --print ]] && { print=1; shift; }
+dir=${1:-}
+[[ $dir == /* && -d $dir ]] || { echo "open-terminal: no such folder: $dir" >&2; exit 1; }
+
+ghostty=com.mitchellh.ghostty
+running() {
+  [[ $(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus NameHasOwner s "$ghostty" 2>/dev/null) == "b true" ]]
+}
+
+usual=(omarchy-launch-terminal "--dir=$dir")
+if [[ $(xdg-terminal-exec --print-id 2>/dev/null) == "$ghostty.desktop" ]] && running; then
+  window=(ghostty +new-window "--working-directory=$dir")
+  ((print)) && { echo "${window[*]}"; exit 0; }
+  "${window[@]}" && exit 0
+fi
+((print)) && { echo "${usual[*]}"; exit 0; }
+exec "${usual[@]}"
