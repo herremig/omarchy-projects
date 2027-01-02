@@ -7,6 +7,10 @@ node --test "$here/tests/model.test.mjs"
 python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$here"/i18n/*.json "$here/manifest.json"
 bash -n "$here/bin/projects-scan"
 bash -n "$here/bin/open-markdown"
+bash -n "$here/bin/project-archive"
+bash -n "$here/bin/project-pin"
+# Lint the scripts where shellcheck is installed; CI always has it.
+if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning "$here"/bin/* "$here/tests/run.sh"; fi
 # A README opens with the handler for markdown, whatever its contents look like.
 shim=$(mktemp -d)
 printf '#!/bin/sh\necho viewer.desktop\n' > "$shim/xdg-mime"; printf '#!/bin/sh\n' > "$shim/gtk-launch"; chmod +x "$shim"/*
@@ -16,12 +20,17 @@ printf '#!/bin/sh\necho "evil;rm.desktop x"\n' > "$shim/xdg-mime"
 ! "$here/bin/open-markdown" --print "$here/nope.md" 2>/dev/null
 rm -rf "$shim"
 
-# Folder and branch names are untrusted: the only Text in the panel is the
-# PlainText component, which fixes textFormat.
-texts=$(grep -cE '(^|[^A-Za-z])Text \{' "$here/BarWidget.qml")
-[[ $texts -eq 1 ]] || { echo "BarWidget.qml must use PlainText, found $texts bare Text items"; exit 1; }
-grep -q 'component PlainText: Text {' "$here/BarWidget.qml"
-grep -A1 'component PlainText: Text {' "$here/BarWidget.qml" | grep -q 'textFormat: Text.PlainText'
+# Folder and branch names are untrusted: the only Text in the panel is
+# panel/PanelText.qml, which fixes textFormat; every file draws text through it.
+texts=$(cat "$here"/BarWidget.qml "$here"/panel/*.qml | grep -cE '(^|[^A-Za-z])Text \{')
+[[ $texts -eq 1 ]] || { echo "the panel must draw text with PanelText, found $texts bare Text items"; exit 1; }
+grep -A1 '^Text {' "$here/panel/PanelText.qml" | grep -q 'textFormat: Text.PlainText'
+# Each file reaches the widget through its own ctl, never an id from another file.
+# (An `if`, since `set -e` lets a failing `! command` pass.)
+ids=$(grep -oE '\bid: [A-Za-z]+' "$here/BarWidget.qml" | cut -d' ' -f2 | paste -sd'|')
+if grep -nE "(^|[^.A-Za-z_])($ids)\." "$here"/panel/*.qml | grep -vE '^[^:]*:[0-9]+: *//'; then
+  echo "a panel file uses an id that only BarWidget.qml has"; exit 1
+fi
 
 # The scanner against a made-up tree, hostile names included.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -33,6 +42,12 @@ grep -q $'^P\twork\tapi\t[0-9]*\t0\t\t0\t-1\t-1\tnode\tREADME.md\t0\t$' <<<"$out
 grep -q $'^P\tplay\t<b>bold\t[0-9]*\t0\t\t0\t-1\t-1\tfolder\t\t0\t$' <<<"$out"
 grep -q $'^P\tplay\t<b>bold\t' <<<"$out"
 ! grep -q 'hidden\|secret\|loose\|name' <<<"$out"
+# What kind a project is: the top folder, then where a larger one keeps its code.
+kinds="$tmp/kinds"; mkdir -p "$kinds/k/plugin" "$kinds/k/mono/apps/site" "$kinds/k/mono/docs" "$kinds/k/notes" "$kinds/k/tools/scripts"
+touch "$kinds/k/plugin/Main.qml" "$kinds/k/plugin/README.md" "$kinds/k/mono/README.md" "$kinds/k/mono/apps/site/package.json" \
+  "$kinds/k/notes/plan.md" "$kinds/k/tools/README.md" "$kinds/k/tools/scripts/run.sh"
+kout=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$kinds" | awk -F'\t' '$1 == "P" { print $3 "=" $10 }' | sort | tr '\n' ' ')
+[[ $kout == "mono=node notes=docs plugin=qml tools=shell " ]] || { echo "kinds: $kout"; exit 1; }
 sizes=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 0)
 grep -q $'^S\twork/api\t[0-9]*$' <<<"$sizes"
 [[ -z $(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" sizes "$tmp/root" 600) ]]
@@ -58,6 +73,16 @@ touch "$tmp/root/work/api/index.html"
 grep -q $'^P\twork\tapi\t.*\tREADME.md\t0\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 git -C "$tmp/root/work/api" remote add origin https://example.invalid/x.git
 grep -q $'^P\twork\tapi\t[0-9]*\t1\t.*\tREADME.md\t1\tindex.html$' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+# A commit on a branch that was never pushed has no upstream to be ahead of, and still counts as unpushed.
+git -C "$tmp/root/work/api" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+out=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t[0-9]*\t-1\t-1\t.*\tindex.html$' <<<"$out"
+grep -q $'^U\twork/api\t1$' <<<"$out"
+[[ $(grep -c '^U' <<<"$out") -eq 1 ]]
+# git status that does not answer in time is unknown (-1), not clean.
+mkdir "$tmp/slow"; real_timeout=$(command -v timeout)
+printf '#!/bin/sh\ncase "$*" in *status*) exit 124 ;; esac\nexec %s "$@"\n' "$real_timeout" >"$tmp/slow/timeout"; chmod +x "$tmp/slow/timeout"
+grep -q $'^P\twork\tapi\t[0-9]*\t1\t[^\t]*\t-1\t' < <(PATH="$tmp/slow:$PATH" XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root")
 # checks: run once per project, again only when something in it changed.
 cat >"$tmp/checker" <<'CHECK'
 #!/usr/bin/env bash
@@ -89,11 +114,33 @@ grep -q $'^C\twork/api\tfindings\t1$' <<<"$(cscan "$tmp/checker" --summary)"
 mkdir "$tmp/root/work/api/sub"; sleep 1.1; touch "$tmp/root/work/api/sub/deep.txt"
 cscan "$tmp/checker" --summary >/dev/null
 [[ $(wc -l <"$COUNT") -eq 5 ]]
+# In a git repository, what git ignores is not work: it neither runs the check again nor counts as activity.
+printf 'build/\n' >"$tmp/root/work/api/.gitignore"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 6 ]]
+mkdir "$tmp/root/work/api/build"; touch -d '+2 days' "$tmp/root/work/api/build/out.bin"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 6 ]]
+active=$(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" meta "$tmp/root" | awk -F'\t' '$1 == "P" && $3 == "api" { print $4 }')
+(( active <= $(date +%s) + 60 ))
+rm "$tmp/root/work/api/index.html"
+cscan "$tmp/checker" --summary >/dev/null
+[[ $(wc -l <"$COUNT") -eq 7 ]]
 # Another command checks everything again; none clears the results.
 cscan "$tmp/checker" >/dev/null
-[[ $(wc -l <"$COUNT") -eq 8 ]]
+[[ $(wc -l <"$COUNT") -eq 10 ]]
 [[ -z $(cscan) ]]
+[[ $(cscan "$tmp/no-such-checker") == $'E\tcheck-missing' ]]
 ! grep -q $'^C\t' < <(XDG_CACHE_HOME="$tmp/cache" "$here/bin/projects-scan" cached "$tmp/root")
+# pins: one line per pinned project and machine; pinning again unpins; odd names are refused.
+pin() { XDG_STATE_HOME="$tmp/state" "$here/bin/project-pin" "$@" 2>/dev/null; }
+pin "" work/api && pin laptop work/api && pin "" 'play/<b>bold'
+[[ $(cat "$tmp/state/herremig.projects/pinned") == $'\twork/api\nlaptop\twork/api\n\tplay/<b>bold' ]]
+pin "" work/api
+[[ $(cat "$tmp/state/herremig.projects/pinned") == $'laptop\twork/api\n\tplay/<b>bold' ]]
+! pin "" ../etc; ! pin "" work/a/b; ! pin "" 'work/.hidden'; ! pin '-oX' work/api; ! pin "" $'work/a\tb'; ! pin ""
+[[ $(wc -l <"$tmp/state/herremig.projects/pinned") -eq 2 ]]
+! compgen -G "$tmp/state/herremig.projects/pinned.*" >/dev/null
 # archive: zipped, checked, then removed; anything doubtful leaves the project.
 arch() { "$here/bin/project-archive" "$tmp/root" "$@" 2>&1; }
 p="$tmp/root/work/old"
@@ -112,6 +159,6 @@ mkdir "$tmp/back" && (cd "$tmp/back" && unzip -q "$tmp/archive/work/old.zip")
 # Never over an archive that is already there.
 mkdir -p "$p"; echo new >"$p/n"
 ! arch work/old "$tmp/archive" >/dev/null; [[ -f $p/n ]]
-! ls -A "$tmp/archive/work" | grep -q partial
+! compgen -G "$tmp/archive/work/.*partial*" >/dev/null
 rm -rf "$p"
 echo "all tests passed"

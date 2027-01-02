@@ -6,17 +6,20 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
+import "panel"
 
 // Projects: a control center for ~/Projects/<group>/<project>.
 //
-// The bar icon opens a panel with one column per group, the most recently
-// worked on project first. Each row shows what kind of project it is, its
+// The bar icon opens a panel with one column per group, its projects sorted
+// by name. Each row shows what kind of project it is, its
 // branch, uncommitted and unpushed work, when it was last worked on and its
 // size. Typing filters; the tiles at the top narrow to projects active this
 // week, with uncommitted changes, or with commits to push.
 //
-// bin/projects-scan reads the folders and git; this file only draws what
-// Model.js makes of its output. Nothing runs while the panel is closed.
+// bin/projects-scan reads the folders and git; Model.js makes sense of its
+// output. This file holds the settings, the state and what the panel can
+// do; the files in panel/ draw it, each reaching back here through its
+// `ctl`. Nothing runs while the panel is closed.
 Panel {
   id: root
   moduleName: "herremig.projects"
@@ -26,41 +29,53 @@ Panel {
   // ---- Settings: `omarchy bar set herremig.projects <key> <value>` ----------
   // root: where the projects live, <root>/<group>/<project>. ~/Projects when
   // empty; an absolute path or one starting with ~/ otherwise.
-  readonly property string projectsRoot: {
-    var home = Quickshell.env("HOME")
-    var r = String(setting("root", "") || "").trim()
-    if (r.indexOf("~/") === 0) r = home + r.slice(1)
-    r = r.replace(/\/+$/, "")
-    return r.charAt(0) === "/" && r.length <= 1024 ? r : home + "/Projects"
-  }
+  readonly property string home: Quickshell.env("HOME")
+  readonly property string projectsRoot: Model.rootPath(setting("root", ""), home) || home + "/Projects"
   // machines: other machines to list over SSH, as host names ssh can reach
   // without a password, e.g. ["laptop", "macbook"]. None by default.
   readonly property var machineList: Model.machines(setting("machines", []))
   // remoteRoot: the projects folder on those machines; ~/ is the home there.
-  readonly property string remoteRoot: {
-    var r = String(setting("remoteRoot", "~/Projects") || "").trim().replace(/\/+$/, "")
-    return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 ? r : "~/Projects"
-  }
+  readonly property string remoteRoot: Model.remoteRootPath(setting("remoteRoot", "~/Projects")) || "~/Projects"
   // moveCommand: a program that moves a project between machines, run as
   // `<program> <group>/<project> <from-machine> <to-machine>`. With it set,
   // a project can be dragged onto a machine button. None by default.
-  readonly property string moveProgram: Model.moveProgram(setting("moveCommand", ""), Quickshell.env("HOME"))
+  readonly property string moveProgram: Model.moveProgram(setting("moveCommand", ""), home)
   // checkCommand: a program run as `<program> [args...] <project-folder>` for
   // each project here whose files changed since its last run.
-  readonly property var checkWords: Model.checkCommand(setting("checkCommand", ""), Quickshell.env("HOME"))
+  readonly property var checkWords: Model.checkCommand(setting("checkCommand", ""), home)
   // archiveRoot: the folder a project is zipped into when archived, as
   // <archiveRoot>/<group>/<project>.zip. Archiving is off when empty.
-  readonly property string archiveRoot: Model.archiveRoot(setting("archiveRoot", ""), Quickshell.env("HOME"))
+  readonly property string archiveRoot: Model.archiveRoot(setting("archiveRoot", ""), home)
   readonly property bool canArchive: archiveRoot !== ""
   readonly property string archiver: Qt.resolvedUrl("bin/project-archive").toString().replace(/^file:\/\//, "")
   // What a drop on the Archive button is called where a machine would be.
   readonly property string archiveKey: "@archive"
+  // createCommand: a program that makes a new project, run alone in a
+  // terminal in the projects folder, where it asks what it needs. Without
+  // one, the panel asks for a name and makes an empty folder.
+  readonly property var createWords: Model.checkCommand(setting("createCommand", ""), home)
   readonly property bool canDrag: moveProgram !== "" && localName !== "" && machineList.length > 0
+  // sort: the order the panel opens in: "name", "recent" or "size".
+  readonly property string defaultSort: Model.sortSetting(setting("sort", "name"))
   // zoom: scales the panel's text and spacing; 1 is the shell's own size.
   readonly property real zoom: Math.max(0.8, Math.min(2, Number(setting("zoom", 1.3)) || 1.3))
   readonly property int columnWidth: root.sp(470)
   // Sizes are measured again when the last measurement is older than this.
   readonly property int sizeMaxAgeSec: 900
+  // Settings that hold something unusable are ignored; the panel says which.
+  readonly property var settingProblems: Model.settingProblems({
+    root: setting("root", ""), remoteRoot: setting("remoteRoot", ""), sort: setting("sort", ""), zoom: setting("zoom", ""),
+    machines: setting("machines", ""), moveCommand: setting("moveCommand", ""), checkCommand: setting("checkCommand", ""),
+    createCommand: setting("createCommand", ""), archiveRoot: setting("archiveRoot", ""), commands: setting("commands", "")
+  }, home)
+  readonly property bool checkMissing: checkWords.length > 0 && Model.checkMissing(current.checks)
+  readonly property string problemText: {
+    var parts = []
+    if (settingProblems.length > 0)
+      parts.push(strings.tn("settings.unusable", settingProblems.length).arg(settingProblems.join(", ")))
+    if (checkMissing) parts.push(strings.t("settings.checkMissing").arg(checkWords[0]))
+    return parts.join("  ·  ")
+  }
   // -------------------------------------------------------------------------
 
   readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
@@ -96,9 +111,8 @@ Panel {
 
   // commands: the markdown file the Commands tab shows; <root>/COMMANDS.md
   // when empty.
-  readonly property string docFile: Model.docPath(setting("commands", ""), Quickshell.env("HOME"), projectsRoot)
-  readonly property string shownDocFile: docFile.indexOf(Quickshell.env("HOME") + "/") === 0
-    ? "~" + docFile.slice(Quickshell.env("HOME").length) : docFile
+  readonly property string docFile: Model.docPath(setting("commands", ""), home, projectsRoot)
+  readonly property string shownDocFile: Model.tilde(docFile, home)
   property string docText: ""
   readonly property var docLines: Model.doc(docText)
   // "projects" or "commands": which tab of the panel is showing.
@@ -136,12 +150,19 @@ Panel {
   // ---- view
   property string filter: ""
   property string flag: "all"
-  property string sort: "recent"
-  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now })
+  property string sort: "name"
+  readonly property var shown: Model.view(groups, { filter: filter, flag: flag, sort: sort, now: now, pinned: pinned })
   property int cursor: -1
+  // The project the cursor is on, so it stays there when the rows change.
+  property string cursorPath: ""
+  function noteCursor() { cursorPath = cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor].path : "" }
+  onCursorChanged: noteCursor()
   property var pointed: null
   readonly property var focused: pointed ? pointed
     : (cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : null)
+  // What a keyboard shortcut acts on: the keyboard's own row when it has
+  // one, and only otherwise the row the pointer happens to rest on.
+  readonly property var chosen: cursor >= 0 && cursor < shown.flat.length ? shown.flat[cursor] : pointed
   readonly property bool busy: metaProc.running || sizesProc.running || checksProc.running
   property bool forceSizes: false
 
@@ -153,13 +174,58 @@ Panel {
 
   onShownChanged: {
     pointed = null
-    if (cursor >= shown.flat.length) cursor = shown.flat.length - 1
+    // The cursor stays on its project, or goes with one that was just pinned
+    // or unpinned; on none when that project is no longer shown, so a key
+    // never acts on another that took its row.
+    var path = followPath !== "" ? followPath : cursorPath
+    if (path !== "") cursor = Model.rowOf(shown.flat, path)
+    // Put on a row before there were any (a filter typed while the projects
+    // are still being read): it waits for that row's project.
+    noteCursor()
+  }
+
+  // ---- pinned projects: kept at the top of their group, in a file of
+  // their own (see bin/project-pin), per machine.
+  readonly property string pinner: Qt.resolvedUrl("bin/project-pin").toString().replace(/^file:\/\//, "")
+  readonly property string pinsFile: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/herremig.projects/pinned"
+  property string pinsText: ""
+  readonly property var pinned: Model.pins(pinsText, machine)
+  property string followPath: ""
+  FileView {
+    id: pinsView
+    path: root.opened ? root.pinsFile : ""
+    printErrors: false
+    onLoaded: {
+      root.pinsText = String(text()).slice(0, 65536)
+      root.followPath = ""
+    }
+    onLoadFailed: { root.pinsText = ""; root.followPath = "" }
+  }
+  function togglePin(project) {
+    if (!project || pinProc.running) return
+    root.followPath = project.path
+    pinProc.command = [root.pinner, root.machine, project.path]
+    pinProc.running = true
+  }
+  Process {
+    id: pinProc
+    onExited: pinsView.reload()
   }
 
   // ---- colours
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
-  readonly property color dim: Qt.darker(foreground, 1.55)
+  // Quieter text: the foreground part of the way to the panel's background,
+  // so it recedes on a light theme as well as on a dark one.
+  readonly property color dim: {
+    var f = foreground, b = Commons.Color.popups.background, k = 0.62
+    return Qt.rgba(f.r * k + b.r * (1 - k), f.g * k + b.g * (1 - k), f.b * k + b.b * (1 - k), 1)
+  }
+  // Between the two: icons that are there to be clicked.
+  readonly property color soft: {
+    var f = foreground, b = Commons.Color.popups.background, k = 0.82
+    return Qt.rgba(f.r * k + b.r * (1 - k), f.g * k + b.g * (1 - k), f.b * k + b.b * (1 - k), 1)
+  }
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   property var palette: ({})
   function themed(name, fallback) { return palette[name] ? palette[name] : fallback }
@@ -187,6 +253,10 @@ Panel {
   implicitHeight: button.implicitHeight
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // For the panel's files (panel/), which reach the strings and the
+  // panel's body through the widget.
+  readonly property var tr: strings
+  readonly property var body: panel.loadedContent
 
   // ---------------------------------------------------------------- helpers
 
@@ -202,7 +272,7 @@ Panel {
   readonly property var kindGlyphs: ({
     dotnet: "\u{F0AAE}", rust: "\u{F1617}", go: "\u{F07D3}", terraform: "\u{F1062}", azure: "\u{F0805}",
     python: "\u{F0320}", typescript: "\u{F06E6}", node: "\u{F0399}", ruby: "\u{F0D2D}", docker: "\u{F0868}",
-    notebook: "\u{F0EBF}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
+    notebook: "\u{F0EBF}", qml: "\u{F1355}", web: "\u{F059F}", shell: "\u{F018D}", docs: "\u{F09EE}", folder: "\u{F0256}"
   })
 
   // One glyph per row says where a project's history lives.
@@ -261,6 +331,7 @@ Panel {
 
   function scanDone() {
     root.forceSizes = false
+    root.resolvePendingCheck(true)
     if (root.again || root.procKey !== root.storeKey) {
       root.again = false
       if (root.opened) root.scan(false)
@@ -275,6 +346,7 @@ Panel {
     onExited: {
       var entry = root.store[root.procKey]
       if (!entry || !entry.loaded) root.put(root.procKey, { meta: cachedOut.text })
+      root.resolvePendingCheck(false)
     }
   }
 
@@ -323,6 +395,9 @@ Panel {
       root.now = Date.now() / 1000
       root.cursor = -1
       root.tab = "projects"
+      // Every opening starts the same way: all projects, in the set order.
+      root.flag = "all"
+      root.sort = root.defaultSort
       root.scan(false)
       Qt.callLater(function() {
         if (!panel.loadedContent) return
@@ -338,6 +413,9 @@ Panel {
       root.pendingMove = null
       root.checkProject = null
       root.checkOutput = ""
+      root.pendingCheck = ""
+      root.creating = false
+      root.helping = false
     }
   }
 
@@ -346,6 +424,7 @@ Panel {
   // The project whose check output is being read in the panel, and the text.
   property var checkProject: null
   property string checkOutput: ""
+  readonly property bool checkReading: checkReadProc.running
   function showCheck(project) {
     if (!project || !project.check || root.remote) return
     if (checkReadProc.running) return
@@ -353,6 +432,22 @@ Panel {
     root.checkProject = project
     checkReadProc.command = [root.cli, "show-check", root.projectsRoot, project.group, project.name]
     checkReadProc.running = true
+  }
+  // A check asked for by path before the projects were read (the panel
+  // reads them only when it opens): shown once a scan knows the project.
+  property string pendingCheck: ""
+  function findProject(path) {
+    for (var i = 0; i < root.groups.length; i++) {
+      var list = root.groups[i].projects
+      for (var j = 0; j < list.length; j++) if (list[j].path === path) return list[j]
+    }
+    return null
+  }
+  function resolvePendingCheck(last) {
+    if (root.pendingCheck === "") return
+    var project = root.remote ? null : root.findProject(root.pendingCheck)
+    if (project && project.check) { root.pendingCheck = ""; root.showCheck(project) }
+    else if (last) root.pendingCheck = ""
   }
   function hideCheck() {
     root.checkProject = null
@@ -367,6 +462,66 @@ Panel {
     id: checkReadProc
     stdout: StdioCollector { id: checkReadOut; waitForEnd: true }
     onExited: if (root.checkProject) root.checkOutput = Model.checkText(checkReadOut.text)
+  }
+
+  // ---------------------------------------------------------------- adding
+
+  // The new-project box is showing; the group a bare name goes into; and
+  // what was wrong with the last try: "", "invalid", "exists" or "failed".
+  property bool creating: false
+  property string createGroup: ""
+  // The group in effect: the first one until one is picked, also when the
+  // groups arrive after the box opened.
+  readonly property string createIn: groupNames.indexOf(createGroup) !== -1 ? createGroup : groupNames.length > 0 ? groupNames[0] : ""
+  property string createError: ""
+  property var createTarget: null
+  readonly property var groupNames: groups.map(function(g) { return g.name })
+
+  // For this machine. With a create command it runs in a terminal;
+  // otherwise the panel asks for a name.
+  function startCreate() {
+    if (root.remote) return
+    if (root.createWords.length > 0) {
+      var args = Model.createArgs(root.createWords,
+        { ok: strings.t("create.done"), failed: strings.t("create.failed.run"), key: strings.t("move.key") })
+      Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + root.projectsRoot, "--"].concat(args))
+      root.close()
+      return
+    }
+    root.createGroup = root.chosen ? root.chosen.group : ""
+    root.createError = ""
+    root.creating = true
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function hideCreate() {
+    root.creating = false
+    if (panel.loadedContent) panel.loadedContent.refocus()
+  }
+  function cycleCreateGroup(direction) {
+    var n = root.groupNames.length
+    if (n === 0) return
+    root.createGroup = root.groupNames[(root.groupNames.indexOf(root.createIn) + direction + n) % n]
+  }
+  function submitCreate(text) {
+    if (createProc.running) return
+    var target = Model.newProject(text, root.createIn)
+    if (!target) { root.createError = "invalid"; return }
+    if (Model.hasProject(root.groups, target.path)) { root.createError = "exists"; return }
+    root.createTarget = target
+    createProc.command = ["mkdir", "-p", "--", root.projectsRoot + "/" + target.path]
+    createProc.running = true
+  }
+  Process {
+    id: createProc
+    onExited: function(code) {
+      if (code !== 0 || !root.createTarget) { root.createError = "failed"; return }
+      root.creating = false
+      if (panel.loadedContent) {
+        panel.loadedContent.field.text = root.createTarget.name
+        panel.loadedContent.refocus()
+      }
+      root.scan(false)
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -400,11 +555,45 @@ Panel {
     root.close()
   }
 
-  function activate(modifiers) {
+  function activate(how) {
     var flat = root.shown.flat
     var project = root.cursor >= 0 && root.cursor < flat.length ? flat[root.cursor]
       : (flat.length > 0 && (root.filter !== "" || flat.length === 1) ? flat[0] : null)
-    root.launch(project, (modifiers & Qt.ControlModifier) ? "editor" : (modifiers & Qt.ShiftModifier) ? "files" : "terminal")
+    root.launch(project, how)
+  }
+
+  // To the same row of the column beside this one.
+  function moveColumn(direction) {
+    var next = Model.columnStep(root.shown.groups, root.cursor, direction)
+    if (next < 0) return
+    root.pointed = null
+    root.cursor = next
+  }
+
+  // ---------------------------------------------------------------- keys
+
+  // The list of keys is showing.
+  property bool helping: false
+  // The names Model.keyAction knows keys by.
+  readonly property var keyNames: {
+    var names = ({})
+    names[Qt.Key_Down] = "Down"; names[Qt.Key_Up] = "Up"; names[Qt.Key_Left] = "Left"; names[Qt.Key_Right] = "Right"
+    names[Qt.Key_PageDown] = "PageDown"; names[Qt.Key_PageUp] = "PageUp"
+    names[Qt.Key_Return] = "Return"; names[Qt.Key_Enter] = "Enter"; names[Qt.Key_Escape] = "Escape"
+    names[Qt.Key_Tab] = "Tab"; names[Qt.Key_Backtab] = "Backtab"; names[Qt.Key_F1] = "F1"
+    names[Qt.Key_Delete] = "Delete"; names[Qt.Key_Question] = "?"
+    names[Qt.Key_E] = "E"; names[Qt.Key_H] = "H"; names[Qt.Key_I] = "I"; names[Qt.Key_K] = "K"
+    names[Qt.Key_N] = "N"; names[Qt.Key_O] = "O"; names[Qt.Key_P] = "P"; names[Qt.Key_R] = "R"
+    return names
+  }
+  // The action a key press asks for (see Model.keyAction), "" when none.
+  function keyAction(event, filterEmpty) {
+    // Left and Right swap where the columns run right to left.
+    var name = root.keyNames[Util.readingKey(event)] || ""
+    var mode = root.helping ? "help" : root.checkProject ? "check" : root.pendingMove ? "confirm" : "list"
+    return Model.keyAction(mode, name, {
+      ctrl: !!(event.modifiers & Qt.ControlModifier), shift: !!(event.modifiers & Qt.ShiftModifier),
+      alt: !!(event.modifiers & Qt.AltModifier) }, filterEmpty)
   }
 
   function move(delta) {
@@ -508,7 +697,7 @@ Panel {
     : strings.t("remote.unreachable").arg(machine)
 
   readonly property string shownRoot: remote ? machine + ":" + remoteRoot
-    : projectsRoot.indexOf(Quickshell.env("HOME") + "/") === 0 ? "~" + projectsRoot.slice(Quickshell.env("HOME").length) : projectsRoot
+    : Model.tilde(projectsRoot, home)
 
   property string pendingFilter: ""
   function applyPendingFilter() {
@@ -556,6 +745,12 @@ Panel {
       root.open()
       return "ok"
     }
+    // Add a project on this machine: `omarchy-shell herremig.projects add`.
+    function add(): void {
+      root.machine = ""
+      if (root.createWords.length === 0) root.open()
+      root.startCreate()
+    }
     // Open on the Commands tab: `omarchy-shell herremig.projects commands`.
     function commands(): void {
       root.open()
@@ -565,17 +760,22 @@ Panel {
     // Open on what the check program said about a project:
     // `omarchy-shell herremig.projects check personal/notes`.
     function check(path: string): string {
-      for (var i = 0; i < root.groups.length; i++) {
-        var list = root.groups[i].projects
-        for (var j = 0; j < list.length; j++) {
-          if (list[j].path !== path) continue
-          if (!list[j].check || root.remote) return "no check for that"
-          root.open()
-          root.showCheck(list[j])
-          return "ok"
-        }
+      var project = root.remote ? null : root.findProject(path)
+      if (project) {
+        if (!project.check) return "no check for that"
+        root.open()
+        root.showCheck(project)
+        return "ok"
       }
-      return "no such project"
+      // Not read yet, or showing another machine: open on this one and
+      // show the check when the scan has it.
+      var parts = String(path || "").split("/")
+      if ((root.loaded && !root.remote) || parts.length !== 2 || !Model.validName(parts[0]) || !Model.validName(parts[1]))
+        return "no such project"
+      root.machine = ""
+      root.pendingCheck = path
+      root.open()
+      return "ok"
     }
     // Open with the filter filled in: `omarchy-shell herremig.projects find api`.
     function find(text: string): void {
@@ -596,329 +796,6 @@ Panel {
     onPressed: function(mouseButton) { root.toggle() }
   }
 
-  // ---------------------------------------------------------------- look
-
-  component PlainText: Text {
-    textFormat: Text.PlainText
-    color: root.foreground
-    font.family: root.fontFamily
-    font.pixelSize: root.fs(Style.font.body)
-  }
-
-  // A figure with its label; one with a `flag` narrows the list when clicked.
-  component StatTile: Rectangle {
-    id: tile
-    property string value: ""
-    property string label: ""
-    property color tint: root.foreground
-    property string flag: ""
-    readonly property bool selected: flag !== "" && root.flag === flag
-    Layout.fillWidth: true
-    Layout.preferredWidth: root.sp(120)
-    implicitHeight: root.sp(50)
-    radius: Style.cornerRadius
-    color: Qt.alpha(tint, selected ? 0.24 : tileMouse.containsMouse && flag !== "" ? 0.16 : 0.09)
-    border.width: Math.max(1, root.sp(1))
-    border.color: Qt.alpha(tint, selected ? 0.9 : 0.28)
-    Behavior on color { ColorAnimation { duration: Style.duration(140) } }
-
-    Column {
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.leftMargin: root.sp(12)
-      anchors.rightMargin: root.sp(12)
-      spacing: root.sp(1)
-      PlainText {
-        text: tile.value
-        color: tile.tint
-        font.pixelSize: root.fs(Style.font.title) + root.sp(4)
-        font.bold: true
-        width: parent.width
-        elide: Text.ElideRight
-      }
-      PlainText {
-        text: tile.label
-        color: root.dim
-        font.pixelSize: root.fs(Style.font.caption)
-        width: parent.width
-        elide: Text.ElideRight
-      }
-    }
-
-    MouseArea {
-      id: tileMouse
-      anchors.fill: parent
-      enabled: tile.flag !== ""
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: {
-        root.flag = tile.selected || tile.flag === "all" ? "all" : tile.flag
-        root.cursor = -1
-      }
-    }
-  }
-
-  component Pill: Rectangle {
-    id: pill
-    property string text: ""
-    property bool selected: false
-    // For a machine button: the machine it stands for, "" being this one.
-    property var machineKey: null
-    readonly property bool dropOk: machineKey !== null && root.dragProject !== null
-      && (machineKey === root.archiveKey ? root.canArchive && !root.remote : root.canDrag && Model.canMove(root.machine, machineKey))
-    readonly property bool dropHot: dropOk && root.dropTarget === machineKey
-    signal clicked()
-    implicitWidth: pillText.implicitWidth + root.sp(20)
-    implicitHeight: root.sp(26)
-    radius: Style.cornerRadius
-    color: dropHot ? Qt.alpha(root.green, 0.35) : dropOk ? Qt.alpha(root.green, 0.12)
-      : selected ? Qt.alpha(root.accent, 0.22) : pillMouse.containsMouse ? Style.hoverFill : "transparent"
-    border.width: Math.max(1, root.sp(dropOk ? 2 : 1))
-    border.color: dropOk ? Qt.alpha(root.green, dropHot ? 1 : 0.7)
-      : selected ? Qt.alpha(root.accent, 0.8) : Qt.alpha(root.foreground, 0.18)
-    PlainText {
-      id: pillText
-      anchors.centerIn: parent
-      text: pill.text
-      color: pill.selected ? root.accent : root.foreground
-      font.pixelSize: root.fs(Style.font.bodySmall)
-    }
-    MouseArea {
-      id: pillMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: pill.clicked()
-    }
-  }
-
-  component ProjectRow: Rectangle {
-    id: row
-    required property var modelData
-    readonly property var project: modelData
-    readonly property bool isCursor: root.cursor === project.flat
-    readonly property color tint: root.heatColor(Model.heat(root.now, project.activity))
-    readonly property bool movable: (root.canDrag || (root.canArchive && !root.remote)) && Model.movable(project.path)
-
-    width: parent ? parent.width : 0
-    height: root.sp(Style.spacing.popupRowHeight) + root.sp(2)
-    radius: Style.cornerRadius
-    color: isCursor ? Qt.alpha(root.accent, 0.2) : rowMouse.containsMouse ? Style.hoverFill : "transparent"
-    onIsCursorChanged: if (isCursor) root.reveal(row)
-
-    RowLayout {
-      // Above the row's own mouse area, so the README and page icons get their clicks;
-      // the texts take none and let the row have the rest.
-      z: 1
-      anchors.fill: parent
-      anchors.leftMargin: root.sp(8)
-      anchors.rightMargin: root.sp(8)
-      anchors.bottomMargin: root.sp(3)
-      spacing: root.sp(7)
-
-      PlainText {
-        text: root.kindGlyphs[row.project.kind] || root.kindGlyphs.folder
-        color: row.tint
-        font.pixelSize: root.fs(Style.font.title)
-        horizontalAlignment: Text.AlignHCenter
-        Layout.preferredWidth: root.sp(18)
-      }
-      // Git with a remote, git on this machine only, or no git.
-      PlainText {
-        text: root.gitGlyphs[row.project.gitState] || root.gitGlyphs.none
-        color: root.gitColor(row.project.gitState)
-        font.pixelSize: root.fs(Style.font.body)
-        horizontalAlignment: Text.AlignHCenter
-        Layout.preferredWidth: root.sp(16)
-      }
-      PlainText {
-        text: row.project.name
-        elide: Text.ElideRight
-        Layout.fillWidth: true
-        Layout.minimumWidth: root.sp(150)
-      }
-      // Every detail below keeps a fixed column, shown or empty, as long as
-      // some project in view has it: the rows line up down the panel.
-
-      // Opens the project's README.md in the default markdown program.
-      Item {
-        visible: !root.remote && root.shown.cols.readme
-        Layout.preferredWidth: root.sp(22)
-        Layout.fillHeight: true
-        PlainText {
-          anchors.centerIn: parent
-          visible: row.project.readme !== ""
-          text: "\u{F0F5B}"
-          color: readmeMouse.containsMouse ? root.accent : root.dim
-          font.pixelSize: root.fs(Style.font.title)
-        }
-        Rectangle {
-          anchors.centerIn: parent
-          width: parent.width
-          height: width
-          radius: Style.cornerRadius
-          color: readmeMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
-          z: -1
-        }
-        MouseArea {
-          id: readmeMouse
-          anchors.fill: parent
-          enabled: row.project.readme !== ""
-          visible: enabled
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
-          onClicked: root.launch(row.project, "readme")
-        }
-      }
-      // Opens the project's index.html in the default browser.
-      Item {
-        visible: !root.remote && root.shown.cols.page
-        Layout.preferredWidth: root.sp(22)
-        Layout.fillHeight: true
-        PlainText {
-          anchors.centerIn: parent
-          visible: row.project.page !== ""
-          text: "\u{F059F}"
-          color: pageMouse.containsMouse ? root.accent : root.dim
-          font.pixelSize: root.fs(Style.font.title)
-        }
-        Rectangle {
-          anchors.centerIn: parent
-          width: parent.width
-          height: width
-          radius: Style.cornerRadius
-          color: pageMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
-          z: -1
-        }
-        MouseArea {
-          id: pageMouse
-          anchors.fill: parent
-          enabled: row.project.page !== ""
-          visible: enabled
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
-          onClicked: root.launch(row.project, "page")
-        }
-      }
-      // What the check program made of the project; opens what it printed.
-      Item {
-        visible: !root.remote && root.shown.cols.check
-        Layout.preferredWidth: root.sp(22)
-        Layout.fillHeight: true
-        PlainText {
-          anchors.centerIn: parent
-          visible: row.project.check !== ""
-          text: root.checkGlyphs[row.project.check] || ""
-          color: checkMouse.containsMouse ? root.accent : root.checkColor(row.project.check)
-          font.pixelSize: root.fs(Style.font.title)
-        }
-        Rectangle {
-          anchors.centerIn: parent
-          width: parent.width
-          height: width
-          radius: Style.cornerRadius
-          color: checkMouse.containsMouse ? Qt.alpha(root.accent, 0.18) : "transparent"
-          z: -1
-        }
-        MouseArea {
-          id: checkMouse
-          anchors.fill: parent
-          enabled: row.project.check !== ""
-          visible: enabled
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onContainsMouseChanged: if (containsMouse) root.pointed = row.project
-          onClicked: root.launch(row.project, "check")
-        }
-      }
-      PlainText {
-        visible: root.shown.cols.dirty
-        text: row.project.dirty > 0 ? "\u{F09DE}" + root.fmt(row.project.dirty) : ""
-        color: root.yellow
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(36)
-      }
-      PlainText {
-        visible: root.shown.cols.ahead
-        text: row.project.ahead > 0 ? "\u{F005D}" + root.fmt(row.project.ahead) : ""
-        color: root.blue
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(26)
-      }
-      PlainText {
-        visible: root.shown.cols.behind
-        text: row.project.behind > 0 ? "\u{F0045}" + root.fmt(row.project.behind) : ""
-        color: root.magenta
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(26)
-      }
-      PlainText {
-        text: root.ageText(row.project.activity)
-        color: row.tint
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(32)
-      }
-      PlainText {
-        text: root.sizeLabel(row.project.sizeKb)
-        color: root.dim
-        font.pixelSize: root.fs(Style.font.bodySmall)
-        horizontalAlignment: Text.AlignRight
-        Layout.preferredWidth: root.sp(52)
-      }
-    }
-
-    // Disk use against the biggest project, on a log scale.
-    Rectangle {
-      anchors.left: parent.left
-      anchors.bottom: parent.bottom
-      anchors.leftMargin: root.sp(8)
-      anchors.bottomMargin: root.sp(2)
-      height: Math.max(1, root.sp(2))
-      radius: height / 2
-      width: (row.width - root.sp(16)) * Model.sizeFraction(row.project.sizeKb, root.shown.maxKb)
-      color: Qt.alpha(row.tint, 0.55)
-      Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
-    }
-
-    MouseArea {
-      id: rowMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-      // Dragging a row onto a machine button moves the project there.
-      property real pressX: 0
-      property real pressY: 0
-      property bool dragged: false
-      preventStealing: row.movable
-      onPressed: function(mouse) { pressX = mouse.x; pressY = mouse.y; dragged = false }
-      onPositionChanged: function(mouse) {
-        if (!pressed || !row.movable || !(mouse.buttons & Qt.LeftButton) || !panel.loadedContent) return
-        if (!dragged && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) < root.sp(12)) return
-        dragged = true
-        root.dragMove(row.project, rowMouse.mapToItem(panel.loadedContent, mouse.x, mouse.y))
-      }
-      onReleased: if (dragged) root.dragEnd()
-      onCanceled: { dragged = false; root.dragProject = null; root.dropTarget = null }
-      onContainsMouseChanged: {
-        if (containsMouse) root.pointed = row.project
-        else if (root.pointed === row.project) root.pointed = null
-      }
-      onClicked: function(mouse) {
-        if (dragged) { dragged = false; return }
-        root.launch(row.project, mouse.button === Qt.RightButton ? "files"
-          : mouse.button === Qt.MiddleButton ? "editor" : "terminal")
-      }
-    }
-  }
-
   // ---------------------------------------------------------------- panel
 
   KeyboardPanel {
@@ -933,808 +810,6 @@ Panel {
       + Math.max(0, root.shown.groups.length - 1) * root.sp(18)))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    content: FocusScope {
-      id: body
-      anchors.fill: parent
-      property alias field: field
-      readonly property real gap: root.sp(12)
-      readonly property bool onCommands: root.tab === "commands"
-      implicitHeight: head.implicitHeight + gap
-        + (onCommands ? Math.max(docColumn.implicitHeight, root.sp(160))
-          : root.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + root.sp(24))
-        + gap + footer.height
-
-      // The keyboard goes to whichever tab is showing.
-      function refocus() {
-        if (onCommands) docScroll.forceActiveFocus()
-        else field.forceActiveFocus()
-      }
-
-      // The machine button under a point of the panel, or null.
-      function machineAt(point) {
-        for (var i = 0; i < machineRow.children.length; i++) {
-          var item = machineRow.children[i]
-          if (!item || item.machineKey === undefined || item.machineKey === null || !item.visible) continue
-          var p = body.mapToItem(item, point.x, point.y)
-          if (p.x >= 0 && p.y >= 0 && p.x <= item.width && p.y <= item.height) return item.machineKey
-        }
-        return null
-      }
-
-      // Keep the keyboard's row in view.
-      function reveal(item) {
-        var p = item.mapToItem(groupsRow, 0, 0)
-        if (p.y < scroll.contentY) scroll.contentY = p.y
-        else if (p.y + item.height > scroll.contentY + scroll.height) scroll.contentY = p.y + item.height - scroll.height
-        if (p.x < scroll.contentX) scroll.contentX = p.x
-        else if (p.x + item.width > scroll.contentX + scroll.width) scroll.contentX = p.x + item.width - scroll.width
-      }
-
-      Column {
-        id: head
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        spacing: body.gap
-
-        // One line: the tabs, then the machines, then what there is to say
-        // about the one showing. Something always fills the rest of the
-        // line, so the buttons keep their places from tab to tab.
-        RowLayout {
-          id: machineRow
-          readonly property bool machines: root.machineList.length > 0 && !body.onCommands
-          width: parent.width
-          spacing: root.sp(8)
-
-          Pill {
-            text: strings.t("tab.projects")
-            selected: !body.onCommands
-            onClicked: root.showTab("projects")
-          }
-          Pill {
-            text: strings.t("tab.commands")
-            selected: body.onCommands
-            onClicked: root.showTab("commands")
-          }
-          Rectangle {
-            visible: machineRow.machines
-            Layout.leftMargin: root.sp(6)
-            Layout.rightMargin: root.sp(6)
-            implicitWidth: Math.max(1, root.sp(1))
-            implicitHeight: root.sp(18)
-            color: Qt.alpha(root.foreground, 0.25)
-          }
-          Pill {
-            visible: machineRow.machines
-            machineKey: ""
-            text: root.machineLabel("")
-            selected: root.machine === ""
-            onClicked: { root.machine = ""; field.forceActiveFocus() }
-          }
-          Repeater {
-            model: root.machineList
-            delegate: Pill {
-              required property string modelData
-              visible: machineRow.machines
-              machineKey: modelData
-              text: modelData
-              selected: root.machine === modelData
-              onClicked: { root.machine = modelData; field.forceActiveFocus() }
-            }
-          }
-          // Drop a project here to archive it; a click archives the one the
-          // keyboard is on.
-          Pill {
-            visible: root.canArchive && !root.remote && !body.onCommands
-            machineKey: root.archiveKey
-            text: "\u{F003C} " + strings.t("archive.label")
-            onClicked: { if (root.focused) root.askArchive(root.focused.path); field.forceActiveFocus() }
-          }
-          PlainText {
-            visible: body.onCommands
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideMiddle
-            text: root.shownDocFile
-            color: root.dim
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          Pill {
-            visible: body.onCommands
-            text: strings.t("commands.edit")
-            onClicked: root.editDoc()
-          }
-          PlainText {
-            visible: !body.onCommands
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
-            font.pixelSize: root.fs(Style.font.bodySmall)
-            color: root.scanInfo.offline ? root.orange : root.dim
-            text: root.dragProject ? strings.t("drag.hint")
-              : !root.remote ? (root.canDrag && root.canArchive ? strings.t("hint.drag.both") : root.canDrag ? strings.t("hint.drag")
-                : root.canArchive ? strings.t("hint.drag.archive") : "")
-              : root.scanInfo.offline && root.scanInfo.scannedAt > 0
-                ? (root.scanInfo.reason !== ""
-                  ? strings.t("remote.stale.why").arg(root.machine).arg(root.scanInfo.reason).arg(root.dateText(root.scanInfo.scannedAt))
-                  : strings.t("remote.stale").arg(root.machine).arg(root.dateText(root.scanInfo.scannedAt)))
-              : root.scanInfo.offline ? root.unreachableText
-              : !root.loaded ? strings.t("remote.connecting").arg(root.machine)
-              : strings.t("remote.live").arg(root.shownRoot)
-          }
-        }
-
-        RowLayout {
-          visible: !body.onCommands
-          width: parent.width
-          spacing: root.sp(10)
-
-          StatTile {
-            value: root.fmt(root.totals.projects)
-            label: strings.tn("stat.projects", root.totals.projects)
-            tint: root.accent
-            flag: "all"
-          }
-          StatTile {
-            value: root.fmt(root.totals.week)
-            label: strings.t("stat.week")
-            tint: root.green
-            flag: "week"
-          }
-          StatTile {
-            value: root.fmt(root.totals.dirty)
-            label: strings.t("stat.dirty")
-            tint: root.yellow
-            flag: "dirty"
-          }
-          StatTile {
-            value: root.fmt(root.totals.unpushed)
-            label: strings.t("stat.unpushed")
-            tint: root.blue
-            flag: "unpushed"
-          }
-          StatTile {
-            value: root.totals.sized > 0 ? root.sizeLabel(root.totals.sizeKb) : strings.t("size.unknown")
-            label: strings.t("stat.size")
-            tint: root.orange
-          }
-        }
-
-        RowLayout {
-          visible: !body.onCommands
-          width: parent.width
-          spacing: root.sp(8)
-
-          PlainText {
-            text: "\u{F0349}"
-            color: root.dim
-            font.pixelSize: root.fs(Style.font.title)
-          }
-          TextField {
-            id: field
-            focus: true
-            Layout.fillWidth: true
-            placeholderText: strings.t("filter.placeholder")
-            maximumLength: 80
-            Component.onCompleted: root.applyPendingFilter()
-            foreground: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: root.fs(Style.font.body)
-            onTextChanged: {
-              root.filter = text
-              root.cursor = text !== "" ? 0 : -1
-              scroll.contentY = 0
-            }
-            Keys.priority: Keys.BeforeItem
-            Keys.onPressed: function(event) {
-              if (root.checkProject) {
-                // Reading a check's output: only its own keys get through.
-                if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                  || (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier))) root.hideCheck()
-                else if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) root.openCheck()
-                else if (event.key === Qt.Key_Down) checkScroll.scrollBy(root.sp(40))
-                else if (event.key === Qt.Key_Up) checkScroll.scrollBy(-root.sp(40))
-                else if (event.key === Qt.Key_PageDown) checkScroll.scrollBy(checkScroll.height * 0.9)
-                else if (event.key === Qt.Key_PageUp) checkScroll.scrollBy(-checkScroll.height * 0.9)
-                event.accepted = true
-                return
-              }
-              if (root.pendingMove) {
-                // Only an answer to the question gets through.
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.confirmMove()
-                else if (event.key === Qt.Key_Escape) root.pendingMove = null
-                event.accepted = true
-                return
-              }
-              if (event.key === Qt.Key_Down) root.move(1)
-              else if (event.key === Qt.Key_Up) root.move(-1)
-              else if (event.key === Qt.Key_F1) root.showTab("commands")
-              else if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(1)
-              else if (event.key === Qt.Key_Backtab && (event.modifiers & Qt.ControlModifier)) root.cycleMachine(-1)
-              else if (event.key === Qt.Key_Tab) root.jumpGroup(1)
-              else if (event.key === Qt.Key_Backtab) root.jumpGroup(-1)
-              else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.activate(event.modifiers)
-              else if (event.key === Qt.Key_Escape) {
-                if (text !== "") text = ""
-                else if (root.flag !== "all") root.flag = "all"
-                else root.close()
-              } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) root.scan(true)
-              else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "readme")
-              else if (event.key === Qt.Key_I && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "page")
-              else if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) root.launch(root.focused, "check")
-              else if (event.key === Qt.Key_Delete && (event.modifiers & Qt.ControlModifier)) { if (root.focused) root.askArchive(root.focused.path) }
-              else return
-              event.accepted = true
-            }
-          }
-          Repeater {
-            model: Model.SORTS
-            delegate: Pill {
-              required property string modelData
-              text: strings.t("sort." + modelData)
-              selected: root.sort === modelData
-              onClicked: { root.sort = modelData; root.cursor = -1; field.forceActiveFocus() }
-            }
-          }
-          Pill {
-            id: refresh
-            implicitWidth: implicitHeight
-            onClicked: { root.scan(true); field.forceActiveFocus() }
-            PlainText {
-              anchors.centerIn: parent
-              text: "\u{F0450}"
-              color: root.busy ? root.accent : root.foreground
-              font.pixelSize: root.fs(Style.font.title)
-              RotationAnimation on rotation {
-                running: root.busy && root.opened && Style.duration(900) > 0
-                from: 0; to: 360; duration: 900; loops: Animation.Infinite
-                onRunningChanged: if (!running) refreshGlyphReset.restart()
-              }
-              Timer { id: refreshGlyphReset; interval: 0; onTriggered: parent.rotation = 0 }
-            }
-          }
-        }
-      }
-
-      PlainText {
-        id: message
-        visible: root.shown.groups.length === 0 && !body.onCommands
-        anchors.top: head.bottom
-        anchors.topMargin: body.gap + root.sp(12)
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: !root.loaded && root.groups.length === 0 ? strings.t("scanning")
-          : root.scanInfo.offline && root.groups.length === 0 ? root.unreachableText
-          : root.groups.length === 0 ? strings.t("empty").arg(root.shownRoot) : strings.t("empty.filtered")
-        color: root.dim
-      }
-
-      // Scrolls both ways when the groups outgrow the screen.
-      Flickable {
-        id: scroll
-        visible: root.shown.groups.length > 0 && !body.onCommands
-        anchors.top: head.bottom
-        anchors.topMargin: body.gap
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: footer.top
-        anchors.bottomMargin: body.gap
-        contentWidth: groupsRow.implicitWidth
-        contentHeight: groupsRow.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height || contentWidth > width
-
-        WheelScroll { flickable: scroll }
-
-        Row {
-          id: groupsRow
-          spacing: root.sp(18)
-
-          Repeater {
-            model: root.shown.groups
-
-            delegate: Column {
-              id: groupColumn
-              required property var modelData
-              width: Math.max(root.columnWidth,
-                (scroll.width - (root.shown.groups.length - 1) * groupsRow.spacing) / Math.max(1, root.shown.groups.length))
-              spacing: root.sp(1)
-
-              Item {
-                width: parent.width
-                height: groupName.implicitHeight + root.sp(10)
-
-                PlainText {
-                  id: groupName
-                  text: groupColumn.modelData.name
-                  color: root.accent
-                  font.pixelSize: root.fs(Style.font.subtitle)
-                  font.bold: true
-                  elide: Text.ElideRight
-                  anchors.left: parent.left
-                  anchors.leftMargin: root.sp(8)
-                  anchors.right: groupSummary.left
-                  anchors.rightMargin: root.sp(8)
-                }
-                PlainText {
-                  id: groupSummary
-                  readonly property int n: groupColumn.modelData.projects.length
-                  text: groupColumn.modelData.sizeKb > 0
-                    ? strings.tn("group.summary", n).arg(root.fmt(n)).arg(root.sizeLabel(groupColumn.modelData.sizeKb))
-                    : strings.tn("group.count", n).arg(root.fmt(n))
-                  color: root.dim
-                  font.pixelSize: root.fs(Style.font.caption)
-                  anchors.right: parent.right
-                  anchors.rightMargin: root.sp(8)
-                  anchors.baseline: groupName.baseline
-                }
-                Rectangle {
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.bottom: parent.bottom
-                  anchors.bottomMargin: root.sp(3)
-                  height: Math.max(1, root.sp(1))
-                  color: Qt.alpha(root.accent, 0.3)
-                }
-              }
-
-              PlainText {
-                visible: groupColumn.modelData.projects.length === 0 && groupColumn.modelData.moved.length === 0
-                text: strings.t("group.empty")
-                color: root.dim
-                leftPadding: root.sp(8)
-                topPadding: root.sp(4)
-              }
-
-              Repeater {
-                model: groupColumn.modelData.projects
-                delegate: ProjectRow {}
-              }
-
-              // Projects that were moved to another machine: click to go there.
-              Repeater {
-                model: groupColumn.modelData.moved
-                delegate: Rectangle {
-                  id: note
-                  required property var modelData
-                  readonly property bool known: root.machineList.indexOf(modelData.to) !== -1
-                  width: groupColumn.width
-                  height: root.sp(Style.spacing.popupRowHeight)
-                  radius: Style.cornerRadius
-                  color: noteMouse.containsMouse && known ? Style.hoverFill : "transparent"
-
-                  RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: root.sp(8)
-                    anchors.rightMargin: root.sp(8)
-                    spacing: root.sp(7)
-                    PlainText {
-                      text: "\u{F0256}"
-                      color: root.dim
-                      font.pixelSize: root.fs(Style.font.title)
-                      horizontalAlignment: Text.AlignHCenter
-                      Layout.preferredWidth: root.sp(18)
-                    }
-                    PlainText {
-                      text: note.modelData.name
-                      color: root.dim
-                      elide: Text.ElideRight
-                      Layout.fillWidth: true
-                    }
-                    PlainText {
-                      text: strings.t("moved.to").arg(note.modelData.to)
-                      color: note.known ? root.accent : root.dim
-                      font.pixelSize: root.fs(Style.font.bodySmall)
-                    }
-                  }
-                  MouseArea {
-                    id: noteMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: note.known ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.follow(note.modelData)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // The dragged project, following the pointer.
-      Rectangle {
-        visible: root.dragProject !== null
-        z: 20
-        x: Math.max(0, Math.min(body.width - width, root.dragPos.x + root.sp(12)))
-        y: Math.max(0, Math.min(body.height - height, root.dragPos.y + root.sp(10)))
-        width: ghostText.implicitWidth + root.sp(20)
-        height: ghostText.implicitHeight + root.sp(10)
-        radius: Style.cornerRadius
-        color: Commons.Color.popups.background
-        border.width: Math.max(1, root.sp(1))
-        border.color: root.dropTarget !== null ? root.green : Qt.alpha(root.foreground, 0.4)
-        PlainText {
-          id: ghostText
-          anchors.centerIn: parent
-          font.pixelSize: root.fs(Style.font.bodySmall)
-          color: root.dropTarget !== null ? root.green : root.foreground
-          text: !root.dragProject ? ""
-            : root.dropTarget !== null ? strings.t("drag.to").arg(root.dragProject.path).arg(root.machineLabel(root.dropTarget))
-            : root.dragProject.path
-        }
-      }
-
-      // The question a drop asks. Nothing moves until it is answered.
-      Rectangle {
-        visible: root.pendingMove !== null
-        z: 30
-        anchors.fill: parent
-        color: Qt.alpha(Commons.Color.popups.background, 0.88)
-        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: function(wheel) { wheel.accepted = true } }
-
-        Rectangle {
-          anchors.centerIn: parent
-          width: Math.min(parent.width - root.sp(24), root.sp(520))
-          height: ask.implicitHeight + root.sp(36)
-          radius: Style.cornerRadius
-          color: Commons.Color.popups.background
-          border.width: Math.max(1, root.sp(1))
-          border.color: Qt.alpha(root.orange, 0.8)
-
-          Column {
-            id: ask
-            anchors.centerIn: parent
-            width: parent.width - root.sp(36)
-            spacing: root.sp(10)
-            readonly property var m: root.pendingMove || ({ path: "", from: "", to: "" })
-            readonly property bool archive: m.to === root.archiveKey
-
-            PlainText {
-              width: parent.width
-              wrapMode: Text.WordWrap
-              font.pixelSize: root.fs(Style.font.subtitle)
-              font.bold: true
-              text: ask.archive ? strings.t("archive.title").arg(ask.m.path)
-                : strings.t("move.title").arg(ask.m.path).arg(root.machineLabel(ask.m.from)).arg(root.machineLabel(ask.m.to))
-            }
-            PlainText {
-              width: parent.width
-              wrapMode: Text.WordWrap
-              color: root.dim
-              font.pixelSize: root.fs(Style.font.bodySmall)
-              text: ask.archive ? strings.t("archive.body").arg(root.archiveRoot + "/" + ask.m.path + ".zip")
-                : strings.t("move.body").arg(root.machineLabel(ask.m.from))
-            }
-            Row {
-              spacing: root.sp(8)
-              Pill { text: ask.archive ? strings.t("archive.confirm") : strings.t("move.confirm"); selected: true; onClicked: { root.confirmMove() } }
-              Pill { text: strings.t("move.cancel"); onClicked: { root.pendingMove = null; field.forceActiveFocus() } }
-              PlainText {
-                anchors.verticalCenter: parent.verticalCenter
-                leftPadding: root.sp(8)
-                color: root.dim
-                font.pixelSize: root.fs(Style.font.caption)
-                text: ask.archive ? strings.t("archive.keys") : strings.t("move.keys")
-              }
-            }
-          }
-        }
-      }
-
-      // What the check program printed for one project, read in place.
-      Rectangle {
-        visible: root.checkProject !== null
-        z: 30
-        anchors.fill: parent
-        color: Qt.alpha(Commons.Color.popups.background, 0.88)
-        MouseArea {
-          anchors.fill: parent
-          hoverEnabled: true
-          acceptedButtons: Qt.AllButtons
-          onWheel: function(wheel) { wheel.accepted = true }
-          onClicked: root.hideCheck()
-        }
-
-        Rectangle {
-          anchors.centerIn: parent
-          width: Math.min(parent.width - root.sp(24), root.sp(900))
-          height: Math.min(parent.height - root.sp(24), checkCard.implicitHeight + root.sp(36))
-          radius: Style.cornerRadius
-          color: Commons.Color.popups.background
-          border.width: Math.max(1, root.sp(1))
-          border.color: Qt.alpha(root.checkColor(checkCard.p.check), 0.8)
-          // Clicks on the card stay on it.
-          MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
-
-          ColumnLayout {
-            id: checkCard
-            anchors.fill: parent
-            anchors.margins: root.sp(18)
-            spacing: root.sp(10)
-            readonly property var p: root.checkProject || ({ path: "", check: "", findings: 0 })
-
-            RowLayout {
-              Layout.fillWidth: true
-              spacing: root.sp(10)
-              PlainText {
-                text: root.checkGlyphs[checkCard.p.check] || ""
-                color: root.checkColor(checkCard.p.check)
-                font.pixelSize: root.fs(Style.font.title)
-              }
-              PlainText {
-                text: checkCard.p.path
-                font.pixelSize: root.fs(Style.font.subtitle)
-                font.bold: true
-                elide: Text.ElideMiddle
-                Layout.fillWidth: true
-              }
-              PlainText {
-                text: root.checkLabel(checkCard.p)
-                color: root.checkColor(checkCard.p.check)
-                font.pixelSize: root.fs(Style.font.bodySmall)
-              }
-            }
-            Flickable {
-              id: checkScroll
-              Layout.fillWidth: true
-              Layout.fillHeight: true
-              implicitHeight: checkBody.implicitHeight
-              contentWidth: width
-              contentHeight: checkBody.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              interactive: contentHeight > height
-              function scrollBy(delta) {
-                contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), contentY + delta))
-              }
-              WheelScroll { flickable: checkScroll }
-              PlainText {
-                id: checkBody
-                width: checkScroll.width
-                wrapMode: Text.Wrap
-                text: root.checkOutput !== "" ? root.checkOutput : checkReadProc.running ? "" : strings.t("check.none")
-                color: root.checkOutput !== "" ? root.foreground : root.dim
-              }
-            }
-            RowLayout {
-              Layout.fillWidth: true
-              spacing: root.sp(8)
-              Pill { text: strings.t("check.close"); selected: true; onClicked: root.hideCheck() }
-              Pill { text: strings.t("check.open"); onClicked: root.openCheck() }
-              PlainText {
-                Layout.fillWidth: true
-                leftPadding: root.sp(8)
-                color: root.dim
-                font.pixelSize: root.fs(Style.font.caption)
-                elide: Text.ElideRight
-                text: strings.t("check.keys")
-              }
-            }
-          }
-        }
-      }
-
-      // The Commands tab: the user's own notes on the commands they have,
-      // read from a markdown file and drawn as plain text.
-      Flickable {
-        id: docScroll
-        visible: body.onCommands
-        anchors.top: head.bottom
-        anchors.topMargin: body.gap
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: footer.top
-        anchors.bottomMargin: body.gap
-        contentWidth: width
-        contentHeight: docColumn.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
-
-        WheelScroll { flickable: docScroll }
-
-        function scrollBy(delta) {
-          contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), contentY + delta))
-        }
-        Keys.onPressed: function(event) {
-          if (event.key === Qt.Key_Escape || event.key === Qt.Key_F1) root.showTab("projects")
-          else if (event.key === Qt.Key_Down) scrollBy(root.sp(40))
-          else if (event.key === Qt.Key_Up) scrollBy(-root.sp(40))
-          else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space) scrollBy(height * 0.9)
-          else if (event.key === Qt.Key_PageUp) scrollBy(-height * 0.9)
-          else if (event.key === Qt.Key_Home) contentY = 0
-          else if (event.key === Qt.Key_End) scrollBy(contentHeight)
-          else if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) root.editDoc()
-          else return
-          event.accepted = true
-        }
-
-        Column {
-          id: docColumn
-          width: Math.min(docScroll.width, root.sp(1100))
-          spacing: root.sp(4)
-
-          PlainText {
-            visible: root.docLines.length === 0
-            width: parent.width
-            topPadding: root.sp(24)
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: strings.t("commands.empty").arg(root.shownDocFile)
-            color: root.dim
-          }
-
-          Repeater {
-            model: root.docLines
-
-            delegate: Item {
-              id: docLine
-              required property var modelData
-              readonly property string kind: modelData.kind
-              readonly property bool isItem: kind === "item"
-              width: docColumn.width
-              implicitHeight: kind === "gap" ? root.sp(8)
-                : Math.max(docTerm.visible ? docTerm.implicitHeight : 0, docBody.implicitHeight)
-                  + (kind === "code" ? 0 : kind === "title" || kind === "heading" ? root.sp(8) : root.sp(2))
-
-              // A fenced block reads as one slab.
-              Rectangle {
-                visible: docLine.kind === "code"
-                anchors.fill: parent
-                anchors.topMargin: -docColumn.spacing
-                color: Qt.alpha(root.foreground, 0.07)
-              }
-              PlainText {
-                id: docTerm
-                visible: docLine.isItem
-                x: root.sp(6)
-                width: docLine.modelData.term !== "" ? Math.max(implicitWidth, root.sp(190)) : implicitWidth
-                text: docLine.modelData.term !== "" ? docLine.modelData.term : "\u2022"
-                color: docLine.modelData.term !== "" ? root.accent : root.dim
-                font.bold: docLine.modelData.term !== ""
-              }
-              PlainText {
-                id: docBody
-                x: docLine.isItem ? docTerm.x + docTerm.width + root.sp(12) : docLine.kind === "code" ? root.sp(12) : 0
-                width: parent.width - x
-                wrapMode: docLine.kind === "code" ? Text.NoWrap : Text.Wrap
-                elide: docLine.kind === "code" ? Text.ElideRight : Text.ElideNone
-                text: docLine.modelData.text
-                color: docLine.kind === "title" ? root.accent : docLine.kind === "code" ? root.green : root.foreground
-                font.bold: docLine.kind === "title" || docLine.kind === "heading"
-                font.pixelSize: root.fs(docLine.kind === "title" ? Style.font.title
-                  : docLine.kind === "heading" ? Style.font.subtitle : Style.font.body)
-              }
-            }
-          }
-        }
-      }
-
-      // What the pointer or the keyboard is on; the keys when on nothing.
-      Item {
-        id: footer
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: root.sp(20)
-        clip: true
-
-        // What the git glyph on each row means, with how many there are.
-        Row {
-          id: legend
-          visible: !root.focused && !body.onCommands
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: root.sp(14)
-          Repeater {
-            model: [
-              { state: "remote", n: root.totals.gitRemote },
-              { state: "local", n: root.totals.gitLocal },
-              { state: "none", n: root.totals.gitNone }
-            ]
-            delegate: Row {
-              required property var modelData
-              spacing: root.sp(4)
-              PlainText {
-                text: root.gitGlyphs[modelData.state]
-                color: root.gitColor(modelData.state)
-                font.pixelSize: root.fs(Style.font.bodySmall)
-              }
-              PlainText {
-                text: strings.t("legend.item").arg(root.gitLabel(modelData.state)).arg(root.fmt(modelData.n))
-                color: root.dim
-                font.pixelSize: root.fs(Style.font.caption)
-              }
-            }
-          }
-        }
-
-        PlainText {
-          visible: body.onCommands
-          anchors.verticalCenter: parent.verticalCenter
-          width: parent.width
-          text: strings.t("hint.commands")
-          color: root.dim
-          font.pixelSize: root.fs(Style.font.caption)
-          elide: Text.ElideRight
-        }
-
-        PlainText {
-          visible: !root.focused && !body.onCommands
-          anchors.verticalCenter: parent.verticalCenter
-          width: parent.width - legend.width - root.sp(16)
-          text: root.remote ? strings.t("hint.remote") : root.machineList.length > 0 ? strings.t("hint.machines") : strings.t("hint")
-          color: root.dim
-          font.pixelSize: root.fs(Style.font.caption)
-          elide: Text.ElideRight
-        }
-
-        Row {
-          visible: !!root.focused && !body.onCommands
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: root.sp(14)
-          readonly property var p: root.focused || ({})
-
-          PlainText {
-            text: parent.p.path || ""
-            font.pixelSize: root.fs(Style.font.bodySmall)
-            font.bold: true
-          }
-          PlainText {
-            text: strings.t("detail.worked").arg(root.dateText(parent.p.activity))
-            color: root.heatColor(Model.heat(root.now, parent.p.activity))
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            visible: !!parent.p.git && parent.p.branch !== ""
-            text: "\u{F062C} " + (parent.p.branch || "")
-            color: root.dim
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            text: root.gitLabel(parent.p.gitState)
-            color: root.gitColor(parent.p.gitState)
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            visible: !!parent.p.git
-            text: parent.p.dirty > 0 ? strings.tn("detail.changes", parent.p.dirty).arg(root.fmt(parent.p.dirty))
-              : strings.t("detail.clean")
-            color: parent.p.dirty > 0 ? root.yellow : root.dim
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            visible: !!parent.p.git
-            text: parent.p.ahead > 0 ? strings.tn("detail.ahead", parent.p.ahead).arg(root.fmt(parent.p.ahead))
-              : parent.p.ahead < 0 && parent.p.gitState === "remote" ? strings.t("detail.noUpstream") : ""
-            color: parent.p.ahead > 0 ? root.blue : root.dim
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            visible: !!parent.p.check
-            text: root.checkLabel(parent.p)
-            color: root.checkColor(parent.p.check)
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            visible: parent.p.behind > 0
-            text: strings.tn("detail.behind", parent.p.behind || 0).arg(root.fmt(parent.p.behind || 0))
-            color: root.magenta
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            text: root.sizeLabel(parent.p.sizeKb)
-            color: root.dim
-            font.pixelSize: root.fs(Style.font.bodySmall)
-          }
-          PlainText {
-            text: root.remote ? strings.t("hint.mouse.remote") : strings.t("hint.mouse")
-            color: root.dim
-            font.pixelSize: root.fs(Style.font.caption)
-            anchors.verticalCenter: parent.verticalCenter
-          }
-        }
-      }
-    }
+    content: PanelBody { ctl: root }
   }
 }

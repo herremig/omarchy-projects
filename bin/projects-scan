@@ -27,17 +27,23 @@
 #                                     readme is the README.md's file name, or empty;
 #                                     page is index.html when the project has one at its top, or empty;
 #                                     remote is whether the repository has any remote
+#   U <group>/<project> <commits>     how many commits, on any local branch, are on
+#                                     none of the repository's remotes; only for one
+#                                     that has a remote. On its own line so that a
+#                                     panel from before it still reads the P lines.
 #   M <group> <project> <machine>     a <project>.moved-to-<machine> note
 #   S <group>/<project> <kilobytes>
 #   C <group>/<project> <ok|findings|failed> <findings>
 #                                     the check program's result: failed when it
 #                                     exited with an error; otherwise the lines it
 #                                     printed after the first count as findings
+#   E check-missing                   the check program is not installed
 #   T <epoch>                         when the scan was made
 #   X <reason>                        the host could not be reached, with what
 #                                     ssh said; what precedes is the last scan
 #                                     that worked
-# ahead and behind are -1 when the branch has no upstream. Nothing here
+# ahead and behind are -1 when the branch has no upstream; dirty is -1 when
+# git status did not answer in time. Nothing here
 # changes a project: git runs without optional locks.
 set -u
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
@@ -66,7 +72,9 @@ valid_host() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]; }
 # Folders that hold dependencies or caches, not work: skipped when looking
 # for the newest file.
 skip=(-name .git -o -name node_modules -o -name .venv -o -name venv -o -name __pycache__
-  -o -name .cache -o -name .terraform -o -name target -o -name .next)
+  -o -name .cache -o -name .terraform -o -name target -o -name .next -o -name .gradle -o -name .tox
+  -o -name .mypy_cache -o -name .pytest_cache -o -name .ruff_cache -o -name .turbo -o -name .nuxt
+  -o -name .svelte-kit -o -name .parcel-cache)
 
 # Tabs and newlines would break the line format; such folders are left out.
 clean() { [[ $1 != *$'\t'* && $1 != *$'\n'* ]]; }
@@ -92,22 +100,43 @@ newest() {
   fi | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'
 }
 
+# A file's time and name, with GNU stat or the BSD one on macOS.
+if stat -c %Y / >/dev/null 2>&1; then stat_both=(stat -c '%Y %n')
+else stat_both=(stat -f '%m %N')
+fi
+
+# In a git repository the files that count as work are the ones git does
+# not ignore: build output (bin, obj, dist...) is whatever the project's
+# own .gitignore says it is. Each of those files with its time, one a line.
+git_files() {
+  (cd "$1" 2>/dev/null && git ls-files -z --cached --others --exclude-standard 2>/dev/null | xargs -0 "${stat_both[@]}" 2>/dev/null)
+}
+
+# The newest of them, as an epoch; 0 when there are none.
+newest_git() { git_files "$1" | awk 'BEGIN { m = 0 } $1 > m { m = $1 } END { printf "%d", m }'; }
+
+is_repo() { [[ -e $1/.git ]] && git -C "$1" rev-parse --git-dir >/dev/null 2>&1; }
+
 kind_of() {
   local dir=$1
   has() { compgen -G "$dir/$1" >/dev/null 2>&1; }
-  if has '*.sln' || has '*.csproj' || has '*/*.csproj'; then echo dotnet
+  # The top folder first; then the places a larger project keeps its code
+  # (src, apps, packages), so a repository with docs at its top and the
+  # code one folder down is not called documents.
+  if has '*.sln' || has '*.csproj' || has '*/*.csproj' || has 'src/*/*.csproj' || has 'apps/*/*.csproj'; then echo dotnet
   elif has 'Cargo.toml'; then echo rust
   elif has 'go.mod'; then echo go
   elif has '*.tf' || has '*/*.tf'; then echo terraform
   elif has '*.bicep' || has 'host.json' || has 'azure-pipelines.yml'; then echo azure
-  elif has 'pyproject.toml' || has 'requirements.txt' || has '*.py' || has '*/pyproject.toml'; then echo python
+  elif has 'pyproject.toml' || has 'requirements.txt' || has '*.py' || has '*/pyproject.toml' || has 'src/*.py' || has 'apps/*/pyproject.toml'; then echo python
   elif has 'tsconfig.json'; then echo typescript
-  elif has 'package.json' || has '*/package.json'; then echo node
+  elif has 'package.json' || has '*/package.json' || has 'apps/*/package.json' || has 'packages/*/package.json'; then echo node
   elif has 'Gemfile'; then echo ruby
   elif has 'Dockerfile' || has 'docker-compose*.y*ml' || has 'compose.y*ml'; then echo docker
   elif has '*.ipynb'; then echo notebook
+  elif has '*.qml' || has 'src/*.qml' || has '*.pro' || has 'src/*.pro'; then echo qml
   elif has 'index.html'; then echo web
-  elif has '*.sh'; then echo shell
+  elif has '*.sh' || has 'bin/*.sh' || has 'scripts/*.sh'; then echo shell
   elif has '*.md' || has '*.docx' || has '*.pdf' || has '*.txt'; then echo docs
   else echo folder
   fi
@@ -116,22 +145,36 @@ kind_of() {
 one() {
   local root=$1 group=$2 name=$3 dir="$1/$2/$3"
 
+  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0 unpushed=""
+  is_repo "$dir" && git=1
+
   local activity
-  activity=$(newest "$dir")
+  if (( git )); then activity=$(newest_git "$dir"); else activity=$(newest "$dir"); fi
   [[ $activity -gt 0 ]] || activity=$(mtime "$dir")
 
-  local git=0 branch="" dirty=0 ahead=-1 behind=-1 remote=0
-  if [[ -e $dir/.git ]] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
-    git=1
+  if (( git )); then
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
     clean "$branch" || branch=""
     [[ -n $(git -C "$dir" remote 2>/dev/null) ]] && remote=1
-    dirty=$(limited 20 git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+    # -1 when git did not answer in time: unknown is not the same as clean.
+    local changes
+    if changes=$(limited 20 git -C "$dir" status --porcelain 2>/dev/null); then
+      dirty=$(printf '%s' "$changes" | grep -c '')
+    else
+      dirty=-1
+    fi
     local committed counts
     committed=$(git -C "$dir" log -1 --format=%ct 2>/dev/null)
     [[ $committed =~ ^[0-9]+$ && $committed -gt $activity ]] && activity=$committed
     if counts=$(git -C "$dir" rev-list --left-right --count '@{upstream}...HEAD' 2>/dev/null); then
       read -r behind ahead <<<"$counts"
+    fi
+    # A branch that was never pushed has no upstream to be ahead of, and
+    # the branch checked out is not the only one: count every commit that
+    # no remote has, as far as the last fetch or push knows.
+    if (( remote )); then
+      unpushed=$(git -C "$dir" rev-list --count --branches --not --remotes 2>/dev/null)
+      [[ $unpushed =~ ^[0-9]+$ ]] || unpushed=""
     fi
   fi
 
@@ -145,6 +188,7 @@ one() {
 
   printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$group" "$name" "$activity" "$git" "$branch" "$dirty" "$ahead" "$behind" "$(kind_of "$dir")" "$readme" "$remote" "$page"
+  [[ -n $unpushed ]] && printf 'U\t%s/%s\t%s\n' "$group" "$name" "$unpushed"
 }
 
 size() {
@@ -160,7 +204,12 @@ check() {
   local group=$2 name=$3 dir="$1/$2/$3"
   local out="$checks_dir/$2/$3.txt" stamp="$checks_dir/$2/$3.stamp"
   local now was="" status="" lines state
-  now="$(newest "$dir" any) ${check_cmd[*]}"
+  # What the project was: in a git repository every file git does not
+  # ignore with its time, so an edit, an addition, a removal or a rename
+  # shows and build output does not; elsewhere the newest file or folder.
+  if is_repo "$dir"; then now="git $(git_files "$dir" | cksum | tr ' ' '-') ${check_cmd[*]}"
+  else now="$(newest "$dir" any) ${check_cmd[*]}"
+  fi
   [[ -f $out && -f $stamp ]] && { IFS= read -r was; IFS= read -r status; } <"$stamp"
   if [[ $was != "$now" || ! $status =~ ^[0-9]+$ ]]; then
     mkdir -p "$checks_dir/$group"
@@ -222,6 +271,8 @@ scan_sizes() { each_project size "$1" 4; }
 resolve() {
   local root=$1
   [[ $root == "~" ]] && root=$HOME
+  # The tilde is the setting's own text here, not one for the shell to expand.
+  # shellcheck disable=SC2088
   [[ $root == "~/"* ]] && root="$HOME/${root#"~/"}"
   printf '%s' "$root"
 }
@@ -299,8 +350,10 @@ checks() {
   shift
   check_cmd=("$@")
   # No program, or one that is not installed: no results, old ones included.
+  # The second is said, so the panel can tell it from having none set.
   if (( ${#check_cmd[@]} == 0 )) || ! command -v "${check_cmd[0]}" >/dev/null 2>&1 || [[ ! -d $root ]]; then
     rm -f "$checks_cache"
+    (( ${#check_cmd[@]} > 0 )) && [[ -d $root ]] && printf 'E\tcheck-missing\n'
     return 0
   fi
   mkdir -p "$checks_dir"

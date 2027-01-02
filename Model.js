@@ -11,8 +11,8 @@ var MAX_INPUT = 1 << 20
 var MAX_MACHINES = 8
 
 var KINDS = ["dotnet", "rust", "go", "terraform", "azure", "python", "typescript", "node", "ruby",
-  "docker", "notebook", "web", "shell", "docs", "folder"]
-var SORTS = ["recent", "name", "size"]
+  "docker", "notebook", "qml", "web", "shell", "docs", "folder"]
+var SORTS = ["name", "recent", "size"]
 var CHECKS = ["ok", "findings", "failed"]
 var FLAGS = ["all", "week", "dirty", "unpushed"]
 var THEME_COLORS = ["green", "red", "yellow", "blue", "cyan", "magenta", "orange"]
@@ -43,9 +43,10 @@ function byName(a, b) {
 
 // Parse the scanner's lines (see bin/projects-scan). Returns
 // [{ name, projects: [{ group, name, path, activity, git, branch, dirty,
-// ahead, behind, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
+// ahead, behind, toPush, kind, readme, page, gitState, sizeKb, check, findings }], moved: [{ name, to }] }] with groups in
 // name order. sizeKb is -1 until an S line gives it; a later S line for the
-// same project wins. check is "" until a C line gives "ok", "findings" or
+// same project wins. toPush is the commits a U line or the upstream count
+// says no remote has. check is "" until a C line gives "ok", "findings" or
 // "failed", with how many findings. `moved` are the <project>.moved-to-<machine> notes.
 function parse(output) {
   var lines = String(output || "").slice(0, MAX_INPUT).split("\n")
@@ -64,7 +65,7 @@ function parse(output) {
     return byGroup[key]
   }
 
-  var sizes = [], checks = []
+  var sizes = [], checks = [], unpushed = []
   for (var i = 0; i < lines.length; i++) {
     var f = lines[i].split("\t")
     if (f[0] === "G" && f.length === 2) {
@@ -80,7 +81,8 @@ function parse(output) {
         activity: count(f[3], 0),
         git: f[4] === "1",
         branch: cleanBranch(f[5]),
-        dirty: count(f[6], 0),
+        // -1: git status did not answer, so the changes are not known.
+        dirty: count(f[6], -1),
         ahead: count(f[7], -1),
         behind: count(f[8], -1),
         kind: KINDS.indexOf(f[9]) !== -1 ? f[9] : "folder",
@@ -92,10 +94,15 @@ function parse(output) {
         // "none": not a repository. Scans from before this was reported
         // only know a remote through the branch's upstream.
         gitState: f[4] !== "1" ? "none" : (f.length >= 12 ? f[11] === "1" : count(f[7], -1) >= 0) ? "remote" : "local",
+        toPush: 0,
         sizeKb: -1,
         check: "",
         findings: 0
       }
+      // Commits to push: ahead of the upstream, until a U line says more.
+      // A repository without a remote has nowhere to push to; its git state
+      // says that instead.
+      if (p.gitState === "remote") p.toPush = Math.max(0, p.ahead)
       byPath["p:" + path] = p
       g.projects.push(p)
       total++
@@ -107,7 +114,15 @@ function parse(output) {
       sizes.push(f)
     } else if (f[0] === "C" && f.length === 4) {
       checks.push(f)
+    } else if (f[0] === "U" && f.length === 3) {
+      unpushed.push(f)
     }
+  }
+  // Commits no remote has, on any branch: one that was never pushed has no
+  // upstream to be ahead of, and the branch checked out is not the only one.
+  for (var u = 0; u < unpushed.length; u++) {
+    var repo = byPath["p:" + unpushed[u][1]]
+    if (repo && repo.gitState === "remote") repo.toPush = Math.max(repo.toPush, count(unpushed[u][2], 0))
   }
   for (var c = 0; c < checks.length; c++) {
     var checked = byPath["p:" + checks[c][1]]
@@ -157,6 +172,13 @@ function machines(value) {
   return out
 }
 
+// A path as it is shown: ~ for the home folder at its start.
+function tilde(path, home) {
+  var p = String(path || ""), h = String(home || "").replace(/\/+$/, "")
+  if (h === "") return p
+  return p === h ? "~" : p.indexOf(h + "/") === 0 ? "~" + p.slice(h.length) : p
+}
+
 function shellQuote(text) {
   return "'" + String(text).replace(/'/g, "'\\''") + "'"
 }
@@ -190,9 +212,31 @@ function stats(groups, now) {
 
 function matchesFlag(p, flag, now) {
   if (flag === "week") return p.activity > 0 && now - p.activity < 7 * DAY
-  if (flag === "dirty") return p.dirty > 0
-  if (flag === "unpushed") return p.ahead > 0
+  // Unknown counts with the uncommitted: it is not known to be clean.
+  if (flag === "dirty") return p.dirty !== 0
+  if (flag === "unpushed") return p.toPush > 0
   return true
+}
+
+// ---- pinned projects
+
+var MAX_PINS = 200
+
+// The pins file (see bin/project-pin) as the set of paths pinned on one
+// machine, "" being this one: { "<group>/<project>": true }.
+function pins(text, machine) {
+  var out = {}
+  var lines = String(text || "").slice(0, 65536).split("\n")
+  var n = 0
+  for (var i = 0; i < lines.length && n < MAX_PINS; i++) {
+    var f = lines[i].split("\t")
+    if (f.length !== 2 || f[0] !== String(machine || "")) continue
+    var parts = f[1].split("/")
+    if (parts.length !== 2 || !validName(parts[0]) || !validName(parts[1])) continue
+    out["p:" + f[1]] = true
+    n++
+  }
+  return out
 }
 
 // Every word of the filter must appear somewhere in the project's group,
@@ -202,6 +246,8 @@ function matchesFilter(p, words) {
   var state = p.gitState === "remote" ? "git-remote" : p.gitState === "local" ? "git-local" : p.gitState === "none" ? "no-git" : ""
   // check-ok, check-findings and check-failed too.
   if (p.check) state += " check-" + p.check
+  // And pinned.
+  if (p.pinned) state += " pinned"
   var hay = (p.path + " " + p.branch + " " + p.kind + " " + state).toLowerCase()
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) === -1) return false
   return true
@@ -212,42 +258,103 @@ function sideBranch(p) {
   return !!p.git && p.branch !== "" && p.branch !== "main" && p.branch !== "master"
 }
 
+// The `root` setting: an absolute path or one under ~/, without its
+// trailing slashes. Empty when unfit.
+function rootPath(value, home) {
+  var r = String(value || "").trim()
+  if (r.indexOf("~/") === 0 && home) r = home + r.slice(1)
+  r = r.replace(/\/+$/, "")
+  return r.charAt(0) === "/" && r.length <= 1024 && !/[\x00-\x1f\x7f]/.test(r) ? r : ""
+}
+
+// The `remoteRoot` setting: ~, a path under ~/ or an absolute one. Empty
+// when unfit.
+function remoteRootPath(value) {
+  var r = String(value || "").trim().replace(/\/+$/, "")
+  return (r === "~" || r.indexOf("~/") === 0 || r.charAt(0) === "/") && r.length <= 1024 && !/[\x00-\x1f\x7f]/.test(r) ? r : ""
+}
+
+// Which settings hold something the panel cannot use and so ignores, by
+// key, for saying so: a setting left empty is not a problem. `raw` is the
+// settings as they were given.
+function settingProblems(raw, home) {
+  raw = raw || {}
+  var out = []
+  function given(key) {
+    var v = raw[key]
+    return v !== undefined && v !== null && String(v).trim() !== ""
+  }
+  if (given("root") && rootPath(raw.root, home) === "") out.push("root")
+  if (given("remoteRoot") && remoteRootPath(raw.remoteRoot) === "") out.push("remoteRoot")
+  if (given("sort") && SORTS.indexOf(String(raw.sort).trim().toLowerCase()) === -1) out.push("sort")
+  if (given("zoom") && !(Number(raw.zoom) >= 0.8 && Number(raw.zoom) <= 2)) out.push("zoom")
+  if (given("machines")) {
+    var listed = typeof raw.machines === "string" ? raw.machines.split(/[\s,]+/).filter(function(w) { return w !== "" })
+      : Array.isArray(raw.machines) ? raw.machines : [null]
+    if (machines(raw.machines).length !== listed.length) out.push("machines")
+  }
+  if (given("moveCommand") && moveProgram(raw.moveCommand, home) === "") out.push("moveCommand")
+  if (given("checkCommand") && checkCommand(raw.checkCommand, home).length === 0) out.push("checkCommand")
+  if (given("createCommand") && checkCommand(raw.createCommand, home).length === 0) out.push("createCommand")
+  if (given("archiveRoot") && archiveRoot(raw.archiveRoot, home) === "") out.push("archiveRoot")
+  if (given("commands")) {
+    var c = String(raw.commands).trim()
+    if (c.indexOf("~/") !== 0 && c.charAt(0) !== "/") out.push("commands")
+  }
+  return out
+}
+
+// Whether the scanner said the check program is not installed (an E line).
+function checkMissing(output) {
+  return /(^|\n)E\tcheck-missing(\n|$)/.test(String(output || "").slice(0, MAX_INPUT))
+}
+
+// The `sort` setting: the order the panel opens in. By name when unfit.
+function sortSetting(value) {
+  var v = String(value || "").trim().toLowerCase()
+  return SORTS.indexOf(v) !== -1 ? v : "name"
+}
+
+// Pinned projects first, whatever the order of the rest.
 function sorter(sort) {
-  if (sort === "name") return byName
-  if (sort === "size") return function(a, b) { return b.sizeKb - a.sizeKb || byName(a, b) }
-  return function(a, b) { return b.activity - a.activity || byName(a, b) }
+  var order = sort === "name" ? byName
+    : sort === "size" ? function(a, b) { return b.sizeKb - a.sizeKb || byName(a, b) }
+    : function(a, b) { return b.activity - a.activity || byName(a, b) }
+  return function(a, b) { return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || order(a, b) }
 }
 
 // What the panel draws: the groups with their projects filtered and sorted,
-// each project carrying `flat`, its place in keyboard order. A group left
+// each project carrying `flat`, its place in keyboard order, and `pinned`
+// (from opts.pinned, what pins() made of the pins file). A group left
 // with nothing is dropped while a filter or flag is on.
 function view(groups, opts) {
   opts = opts || {}
   var words = String(opts.filter || "").toLowerCase().split(/\s+/).filter(function(w) { return w.length > 0 })
   var flag = FLAGS.indexOf(opts.flag) !== -1 ? opts.flag : "all"
-  var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "recent"
+  var sort = SORTS.indexOf(opts.sort) !== -1 ? opts.sort : "name"
   var now = Number(opts.now) || 0
+  var pinned = opts.pinned || {}
   var narrowed = words.length > 0 || flag !== "all"
   // cols: which optional details any shown project has, so the panel keeps
   // a column for each of those and every row lines up.
-  var out = { groups: [], flat: [], maxKb: 0, cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
+  var out = { groups: [], flat: [], cols: { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false } }
 
   for (var i = 0; i < groups.length; i++) {
     var kept = []
     var sizeKb = 0, latest = 0
     for (var j = 0; j < groups[i].projects.length; j++) {
       var p = groups[i].projects[j]
-      if (p.sizeKb > out.maxKb) out.maxKb = p.sizeKb
-      if (!matchesFlag(p, flag, now) || !matchesFilter(p, words)) continue
       var copy = {}
       for (var k in p) copy[k] = p[k]
+      copy.pinned = pinned["p:" + p.path] === true
+      if (!matchesFlag(copy, flag, now) || !matchesFilter(copy, words)) continue
       kept.push(copy)
       if (p.readme) out.cols.readme = true
       if (p.page) out.cols.page = true
       if (p.check) out.cols.check = true
       if (sideBranch(p)) out.cols.branch = true
-      if (p.dirty > 0) out.cols.dirty = true
-      if (p.ahead > 0) out.cols.ahead = true
+      if (p.dirty !== 0) out.cols.dirty = true
+      if (p.toPush > 0) out.cols.ahead = true
       if (p.behind > 0) out.cols.behind = true
       if (p.sizeKb > 0) sizeKb += p.sizeKb
       if (p.activity > latest) latest = p.activity
@@ -297,13 +404,6 @@ function size(kb) {
   return { value: v, decimals: u > 0 && v < 10 ? 1 : 0, unit: units[u] }
 }
 
-// A size as a share of the biggest, on a log scale so a 2 MB project still
-// shows beside a 100 GB one.
-function sizeFraction(kb, maxKb) {
-  if (!(kb > 0) || !(maxKb > 0)) return 0
-  return Math.min(1, Math.log(1 + kb) / Math.log(1 + maxKb))
-}
-
 function parseThemeColors(text) {
   var out = {}
   var lines = String(text || "").slice(0, 65536).split("\n")
@@ -312,6 +412,83 @@ function parseThemeColors(text) {
     if (m && THEME_COLORS.indexOf(m[1]) !== -1) out[m[1]] = m[2]
   }
   return out
+}
+
+// ---- the keyboard
+
+// What a key does on the projects tab, as the name of an action. `mode` is
+// "list", or what is in front of it: "check" (a check's output), "confirm"
+// (the question before a move or an archive) or "help" (the list of keys);
+// those take every key, and answer "none" for the ones that do nothing.
+// `key` is a name such as "Down", "Return" or "K"; `mods` is { ctrl, shift,
+// alt }; `filterEmpty` lets "?" ask for the keys instead of being typed.
+// "" means the key is not ours and goes on to the filter box.
+function keyAction(mode, key, mods, filterEmpty) {
+  var m = mods || {}
+  var ctrl = !!m.ctrl, shift = !!m.shift, alt = !!m.alt
+  var enter = key === "Return" || key === "Enter"
+  if (mode === "check") {
+    if (key === "Escape" || enter || (key === "K" && ctrl)) return "close"
+    if (key === "E" && ctrl) return "open"
+    if (key === "Down") return "scroll-down"
+    if (key === "Up") return "scroll-up"
+    if (key === "PageDown") return "page-down"
+    if (key === "PageUp") return "page-up"
+    return "none"
+  }
+  if (mode === "confirm") return enter ? "yes" : key === "Escape" ? "no" : "none"
+  if (mode === "help") return key === "Escape" || enter || key === "?" || (key === "H" && ctrl) ? "close" : "none"
+  if (key === "Down") return "down"
+  if (key === "Up") return "up"
+  if (key === "Left" && alt) return "left"
+  if (key === "Right" && alt) return "right"
+  if (key === "F1") return "commands"
+  if (key === "Tab") return ctrl ? "next-machine" : "next-group"
+  if (key === "Backtab") return ctrl ? "previous-machine" : "previous-group"
+  if (enter) return ctrl ? "editor" : shift ? "files" : "terminal"
+  if (key === "Escape") return "back"
+  if (key === "?" && filterEmpty && !ctrl && !alt) return "help"
+  if (ctrl && key === "H") return "help"
+  if (ctrl && key === "R") return "rescan"
+  if (ctrl && key === "O") return "readme"
+  if (ctrl && key === "I") return "page"
+  if (ctrl && key === "K") return "check"
+  if (ctrl && key === "N") return "new"
+  if (ctrl && key === "P") return "pin"
+  if (ctrl && key === "Delete") return "archive"
+  return ""
+}
+
+// The keyboard's row after a step to the column beside it: the same row
+// there, or that column's last. `groups` are a view's; -1 when it has no
+// projects. Without a row yet, the first column's top (or the last's).
+function columnStep(groups, cursor, direction) {
+  var cols = []
+  for (var i = 0; i < (groups || []).length; i++) if (groups[i].projects.length > 0) cols.push(groups[i])
+  if (cols.length === 0) return -1
+  var at = -1, row = 0
+  for (var j = 0; j < cols.length; j++) {
+    if (cursor >= cols[j].first && cursor < cols[j].first + cols[j].projects.length) { at = j; row = cursor - cols[j].first }
+  }
+  if (at === -1) return cols[direction > 0 ? 0 : cols.length - 1].first
+  var next = at + (direction > 0 ? 1 : -1)
+  if (next < 0 || next >= cols.length) return cursor
+  return cols[next].first + Math.min(row, cols[next].projects.length - 1)
+}
+
+// The row a project is on in a view's `flat`, -1 when it is not there.
+function rowOf(flat, path) {
+  if (!path) return -1
+  for (var i = 0; i < (flat || []).length; i++) if (flat[i].path === path) return i
+  return -1
+}
+
+// As many of a line's hints, separated by " \u00b7 ", as fit whole in `width`.
+// `measure` gives a text's width.
+function fitHints(text, width, measure) {
+  var hints = String(text || "").split(" \u00b7 ")
+  while (hints.length > 0 && measure(hints.join(" \u00b7 ")) > width) hints.pop()
+  return hints.join(" \u00b7 ")
 }
 
 // ---- moving a project to another machine
@@ -394,6 +571,36 @@ function moveArgs(program, path, from, to, local, messages) {
   var m = messages || {}
   return ["bash", "-c", MOVE_SCRIPT, "move", String(m.ok || "Moved."), String(m.failed || "The move did not finish"),
     String(m.key || "Press any key to close"), program, path, from === "" ? local : from, to === "" ? local : to]
+}
+
+// ---- adding a project
+
+// What the new-project box holds, as a place under the root: `name` goes
+// into `group`, `group/name` names its own group. Both parts are plain, as
+// for a move. null when unfit.
+function newProject(text, group) {
+  var parts = String(text || "").trim().split("/")
+  if (parts.length === 1) parts = [String(group || ""), parts[0]]
+  if (parts.length !== 2) return null
+  var path = parts[0] + "/" + parts[1]
+  return movable(path) ? { group: parts[0], name: parts[1], path: path } : null
+}
+
+function hasProject(groups, path) {
+  for (var i = 0; i < (groups || []).length; i++) {
+    var list = groups[i].projects || []
+    for (var j = 0; j < list.length; j++) if (list[j].path === path) return true
+  }
+  return false
+}
+
+// What to run in a terminal for the `createCommand` setting, whose words
+// checkCommand has read: the program alone, to ask its own questions.
+function createArgs(words, messages) {
+  if (!words || words.length === 0) return null
+  var m = messages || {}
+  return ["bash", "-c", MOVE_SCRIPT, "create", String(m.ok || "Done."), String(m.failed || "The command failed"),
+    String(m.key || "Press any key to close")].concat(words)
 }
 
 // ---- the commands tab

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, sizeFraction, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, MAX_PROJECTS };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, rowOf, fitHints, pins };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -25,24 +25,149 @@ test("parses groups, projects and sizes; a later size wins", () => {
   assert.deepEqual(g.map(x => x.name), ["empty", "personal", "work"]);
   const api = g[2].projects.find(p => p.name === "api");
   assert.deepEqual(api, { group: "work", name: "api", path: "work/api", activity: NOW - 2 * DAY, git: true,
-    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", page: "", gitState: "remote", sizeKb: 4096, check: "", findings: 0 });
+    branch: "main", dirty: 3, ahead: 0, behind: 0, kind: "node", readme: "", page: "", gitState: "remote", toPush: 0, sizeKb: 4096, check: "", findings: 0 });
   assert.equal(g[2].projects.find(p => p.name === "zeta").sizeKb, -1);
 });
 
 test("most recently worked on comes first in each group", () => {
-  const v = M.view(M.parse(sample), { now: NOW });
+  const v = M.view(M.parse(sample), { sort: "recent", now: NOW });
   assert.deepEqual(names(v), ["empty:", "personal:notes", "work:Web,api,zeta"]);
   assert.deepEqual(v.flat.map(p => p.path), ["personal/notes", "work/Web", "work/api", "work/zeta"]);
   assert.equal(v.groups[2].first, 1);
   assert.equal(v.groups[2].sizeKb, 4596);
   assert.equal(v.groups[2].latest, NOW - 3600);
-  assert.equal(v.maxKb, 10485760);
 });
 
-test("sorts by name and by size", () => {
+test("sorts by name and by size, and by name when not told", () => {
   const g = M.parse(sample);
+  assert.deepEqual(names(M.view(g))[2], "work:api,Web,zeta");
+  assert.deepEqual(names(M.view(g, { sort: "nope" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "name" }))[2], "work:api,Web,zeta");
   assert.deepEqual(names(M.view(g, { sort: "size" }))[2], "work:api,Web,zeta");
+});
+
+test("unpushed: ahead of the upstream, or commits no remote has; never for a repository without a remote", () => {
+  const line = (name, ahead, remote, unpushed) => ["P", "g", name, NOW, 1, "topic", 0, ahead, -1, "node", "", remote, ""].join("\t")
+    + (unpushed === "" ? "" : "\nU\tg/" + name + "\t" + unpushed);
+  const g = M.parse([line("ahead", 2, 1, 2), line("never-pushed", -1, 1, 5), line("other-branch", 0, 1, 3), line("pushed", 0, 1, 0),
+    line("local", -1, 0, 7), line("odd", -1, 1, "x"), P("g", "old-scan", 0, { ahead: 4 }), "U\tg/nope\t3"].join("\n"));
+  const by = Object.fromEntries(g[0].projects.map(p => [p.name, p.toPush]));
+  assert.deepEqual(by, { ahead: 2, "never-pushed": 5, "other-branch": 3, pushed: 0, local: 0, odd: 0, "old-scan": 4 });
+  assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["g:ahead,never-pushed,old-scan,other-branch"]);
+  assert.equal(M.stats(g, NOW).unpushed, 4);
+});
+
+test("settings that cannot be used are named; empty ones are not a problem", () => {
+  assert.deepEqual(M.settingProblems({}, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "", machines: [], sort: "", zoom: "", archiveRoot: null }, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "~/code", remoteRoot: "~/Projects", sort: "size", zoom: 1.3, machines: ["a", "b"],
+    moveCommand: "move-project", checkCommand: "check-project --summary", createCommand: "~/bin/new", archiveRoot: "/mnt/x y",
+    commands: "~/notes.md" }, "/home/u"), []);
+  assert.deepEqual(M.settingProblems({ root: "code", remoteRoot: "Projects", sort: "newest", zoom: 9, machines: ["a", "-oX"],
+    moveCommand: "move-project --now", checkCommand: "check; rm", createCommand: "$(x)", archiveRoot: "/mnt/(old)",
+    commands: "notes.md" }, "/home/u"),
+    ["root", "remoteRoot", "sort", "zoom", "machines", "moveCommand", "checkCommand", "createCommand", "archiveRoot", "commands"]);
+  assert.deepEqual(M.settingProblems({ machines: "a, b" }), []);
+  assert.deepEqual(M.settingProblems({ machines: "a b!" }), ["machines"]);
+  assert.deepEqual(M.settingProblems({ machines: 5 }), ["machines"]);
+  assert.equal(M.rootPath("~/code/", "/home/u"), "/home/u/code");
+  assert.equal(M.rootPath("code", "/home/u"), "");
+  assert.equal(M.remoteRootPath("~/Projects/"), "~/Projects");
+  assert.equal(M.remoteRootPath("Projects"), "");
+  assert.equal(M.checkMissing("C\ta/b\tok\t0\nE\tcheck-missing\n"), true);
+  assert.equal(M.checkMissing("C\ta/b\tok\t0\n"), false);
+});
+
+test("uncommitted: an unknown count is kept apart from clean, and filed with the uncommitted", () => {
+  const g = M.parse([P("g", "clean"), P("g", "dirty", 0, { dirty: 2 }), P("g", "unknown", 0, { dirty: -1 }), P("g", "odd", 0, { dirty: "x" })].join("\n"));
+  assert.deepEqual(g[0].projects.map(p => p.dirty), [0, 2, -1, -1]);
+  assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["g:dirty,odd,unknown"]);
+  assert.equal(M.view(M.parse(P("g", "unknown", 0, { dirty: -1 })), {}).cols.dirty, true);
+});
+
+test("paths are shown with ~ for the home folder", () => {
+  assert.equal(M.tilde("/home/u/Projects", "/home/u"), "~/Projects");
+  assert.equal(M.tilde("/home/u", "/home/u/"), "~");
+  assert.equal(M.tilde("/home/user2/x", "/home/u"), "/home/user2/x");
+  assert.equal(M.tilde("/mnt/x", ""), "/mnt/x");
+});
+
+test("keys: what each does on the list, and what a card in front of it lets through", () => {
+  const k = (key, mods = {}, mode = "list", empty = true) => M.keyAction(mode, key, mods, empty);
+  assert.equal(k("Down"), "down");
+  assert.equal(k("Up"), "up");
+  assert.equal(k("Left"), "");
+  assert.equal(k("Left", { alt: true }), "left");
+  assert.equal(k("Right", { alt: true }), "right");
+  assert.equal(k("Tab"), "next-group");
+  assert.equal(k("Backtab"), "previous-group");
+  assert.equal(k("Tab", { ctrl: true }), "next-machine");
+  assert.equal(k("Backtab", { ctrl: true }), "previous-machine");
+  assert.equal(k("Return"), "terminal");
+  assert.equal(k("Enter", { shift: true }), "files");
+  assert.equal(k("Return", { ctrl: true }), "editor");
+  assert.equal(k("Escape"), "back");
+  assert.equal(k("F1"), "commands");
+  for (const [key, action] of [["R", "rescan"], ["O", "readme"], ["I", "page"], ["K", "check"], ["N", "new"], ["Delete", "archive"], ["H", "help"]]) {
+    assert.equal(k(key, { ctrl: true }), action);
+    assert.equal(k(key), "", key + " alone is typed");
+  }
+  assert.equal(k("?"), "help");
+  assert.equal(k("?", {}, "list", false), "", "a ? in a filter is typed");
+  assert.equal(k("X"), "");
+  assert.equal(k(""), "");
+  // A card takes every key: nothing reaches the list or the filter behind it.
+  assert.equal(k("Return", {}, "confirm"), "yes");
+  assert.equal(k("Escape", {}, "confirm"), "no");
+  assert.equal(k("Delete", { ctrl: true }, "confirm"), "none");
+  assert.equal(k("X", {}, "confirm"), "none");
+  assert.equal(k("Escape", {}, "check"), "close");
+  assert.equal(k("K", { ctrl: true }, "check"), "close");
+  assert.equal(k("E", { ctrl: true }, "check"), "open");
+  assert.equal(k("Down", {}, "check"), "scroll-down");
+  assert.equal(k("PageUp", {}, "check"), "page-up");
+  assert.equal(k("Return", { ctrl: true }, "check"), "close");
+  assert.equal(k("N", { ctrl: true }, "check"), "none");
+  assert.equal(k("?", {}, "help"), "close");
+  assert.equal(k("Escape", {}, "help"), "close");
+  assert.equal(k("Down", {}, "help"), "none");
+});
+
+test("columns: the same row of the next column, or its last", () => {
+  const v = M.view(M.parse([P("a", "a1"), P("a", "a2"), P("a", "a3"), "G\tb", P("c", "c1"), P("c", "c2")].join("\n")), {});
+  const at = i => i < 0 ? i : v.flat[i].name;
+  const step = (name, d) => at(M.columnStep(v.groups, name === null ? -1 : v.flat.findIndex(p => p.name === name), d));
+  assert.equal(step(null, 1), "a1");
+  assert.equal(step(null, -1), "c1");
+  assert.equal(step("a2", 1), "c2");
+  assert.equal(step("a3", 1), "c2", "a shorter column gives its last row");
+  assert.equal(step("c1", -1), "a1", "the empty group between is passed over");
+  assert.equal(step("c2", 1), "c2");
+  assert.equal(step("a1", -1), "a1");
+  assert.equal(M.columnStep([], 0, 1), -1);
+});
+
+test("pinned projects come first in their group, in any order, and can be filtered for", () => {
+  const file = "\twork/zeta\n\tpersonal/notes\nlaptop\twork/api\n\t../etc\n\twork/a/b\nbad line\n\twork/.hidden\n";
+  assert.deepEqual(Object.keys(M.pins(file, "")), ["p:work/zeta", "p:personal/notes"]);
+  assert.deepEqual(Object.keys(M.pins(file, "laptop")), ["p:work/api"]);
+  assert.deepEqual(M.pins("", ""), {});
+  assert.deepEqual(M.pins("\t__proto__/x\n", "")["p:__proto__/x"], true);
+  const g = M.parse(sample), pinned = M.pins(file, "");
+  assert.equal(names(M.view(g, { pinned }))[2], "work:zeta,api,Web");
+  assert.equal(names(M.view(g, { pinned, sort: "recent", now: NOW }))[2], "work:zeta,Web,api");
+  assert.equal(names(M.view(g, { pinned, sort: "size" }))[2], "work:zeta,api,Web");
+  assert.deepEqual(names(M.view(g, { pinned, filter: "pinned" })), ["personal:notes", "work:zeta"]);
+  assert.equal(M.view(g, { pinned }).flat[1].pinned, true);
+  assert.equal(M.keyAction("list", "P", { ctrl: true }, true), "pin");
+});
+
+test("sort setting: a known order, or name", () => {
+  assert.equal(M.sortSetting("recent"), "recent");
+  assert.equal(M.sortSetting(" Size "), "size");
+  assert.equal(M.sortSetting("nope"), "name");
+  assert.equal(M.sortSetting(undefined), "name");
+  assert.equal(M.SORTS[0], "name");
 });
 
 test("filter matches every word against group, name, branch and kind", () => {
@@ -56,7 +181,7 @@ test("filter matches every word against group, name, branch and kind", () => {
 
 test("flags narrow to this week, uncommitted and unpushed", () => {
   const g = M.parse(sample);
-  assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:Web,api"]);
+  assert.deepEqual(names(M.view(g, { flag: "week", now: NOW })), ["work:api,Web"]);
   assert.deepEqual(names(M.view(g, { flag: "dirty", now: NOW })), ["work:api"]);
   assert.deepEqual(names(M.view(g, { flag: "unpushed", now: NOW })), ["work:Web"]);
   assert.deepEqual(M.stats(g, NOW), { projects: 4, week: 2, dirty: 1, unpushed: 1, sizeKb: 10490356, sized: 3, gitRemote: 3, gitLocal: 0, gitNone: 1 });
@@ -76,9 +201,6 @@ test("sizes", () => {
   assert.deepEqual(M.size(1536), { value: 1.5, decimals: 1, unit: "MB" });
   assert.equal(M.size(164326676).unit, "GB");
   assert.equal(M.size(-1), null);
-  assert.equal(M.sizeFraction(0, 100), 0);
-  assert.equal(M.sizeFraction(100, 100), 1);
-  assert.ok(M.sizeFraction(2048, 100 * 1024 * 1024) > 0.3);
 });
 
 test("drops hidden, malformed and control-character lines", () => {
@@ -95,7 +217,7 @@ test("untrusted fields are bounded and stay plain data", () => {
   assert.equal(p.activity, 0);
   assert.equal(p.branch.length, 80);
   assert.ok(!/[\x00-\x1f]/.test(p.branch));
-  assert.equal(p.dirty, 0);
+  assert.equal(p.dirty, -1);
   assert.equal(p.ahead, -1);
   assert.equal(p.behind, -1);
   assert.equal(p.kind, "folder");
@@ -277,4 +399,44 @@ test("archive: a plain absolute folder, and arguments that never meet a shell", 
   assert.equal(a[4], "$(id)");
   assert.equal(M.archiveArgs("/p/x", "/r", "work/$(id)", "/mnt/a"), null);
   assert.equal(M.archiveArgs("/p/x", "/r", "work/api", ""), null);
+});
+
+test("a new project is a plain name in a group, or group/name", () => {
+  assert.deepEqual(M.newProject(" notes ", "personal"), { group: "personal", name: "notes", path: "personal/notes" });
+  assert.deepEqual(M.newProject("work/api", "personal"), { group: "work", name: "api", path: "work/api" });
+  for (const bad of ["", "a b", ".hidden", "-x", "../x", "a/b/c", "a/", "/a", "$(id)", null])
+    assert.equal(M.newProject(bad, "personal"), null, String(bad));
+  assert.equal(M.newProject("notes", ""), null);
+  assert.equal(M.newProject("notes", "../up"), null);
+  const g = M.parse(sample);
+  assert.equal(M.hasProject(g, "work/api"), true);
+  assert.equal(M.hasProject(g, "work/new"), false);
+});
+
+test("the create command runs alone in the runner", () => {
+  const a = M.createArgs(M.checkCommand("create-project --profile=work", "/home/u"), { ok: "$(id)" });
+  assert.deepEqual(a.slice(0, 2), ["bash", "-c"]);
+  assert.equal(a[2], M.MOVE_SCRIPT);
+  assert.deepEqual(a.slice(4), ["$(id)", "The command failed", "Press any key to close", "create-project", "--profile=work"]);
+  assert.equal(M.createArgs(M.checkCommand("create; rm -rf x", "/home/u")), null);
+});
+
+test("the cursor finds its project again after the rows change", () => {
+  const before = M.view(M.parse(sample), { now: NOW }).flat;
+  const path = before[1].path;
+  const after = M.view(M.parse(sample + "\n" + P("personal", "aaa")), { now: NOW }).flat;
+  assert.notEqual(after[1].path, path);
+  assert.equal(after[M.rowOf(after, path)].path, path);
+  assert.equal(M.rowOf(after, "work/gone"), -1);
+  assert.equal(M.rowOf(after, ""), -1);
+  assert.equal(M.rowOf([], path), -1);
+});
+
+test("only whole hints are shown in the room there is", () => {
+  const fit = w => M.fitHints("one \u00b7 two \u00b7 three", w, s => s.length);
+  assert.equal(fit(17), "one \u00b7 two \u00b7 three");
+  assert.equal(fit(16), "one \u00b7 two");
+  assert.equal(fit(3), "one");
+  assert.equal(fit(2), "");
+  assert.equal(fit(-5), "");
 });
