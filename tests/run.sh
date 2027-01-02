@@ -7,6 +7,7 @@ node --test "$here/tests/model.test.mjs"
 python3 -I -c 'import json, sys; [json.load(open(p)) for p in sys.argv[1:]]' "$here"/i18n/*.json "$here/manifest.json"
 bash -n "$here/bin/projects-scan"
 bash -n "$here/bin/open-markdown"
+bash -n "$here/bin/open-terminal"
 bash -n "$here/bin/project-archive"
 bash -n "$here/bin/project-pin"
 bash -n "$here/bin/project-move"
@@ -20,6 +21,14 @@ printf '#!/bin/sh\necho viewer.desktop\n' > "$shim/xdg-mime"; printf '#!/bin/sh\
 printf '#!/bin/sh\necho "evil;rm.desktop x"\n' > "$shim/xdg-mime"
 [[ $(PATH="$shim:$PATH" "$here/bin/open-markdown" --print "$here/README.md") != gtk-launch* ]]
 ! "$here/bin/open-markdown" --print "$here/nope.md" 2>/dev/null
+
+# A running Ghostty is asked for a window itself, or it loses the folder.
+term() { printf '#!/bin/sh\necho %s\n' "$1" >"$shim/xdg-terminal-exec"; printf '#!/bin/sh\necho b %s\n' "$2" >"$shim/busctl"
+  chmod +x "$shim"/*; PATH="$shim:$PATH" "$here/bin/open-terminal" --print "$here"; }
+[[ $(term com.mitchellh.ghostty.desktop true) == "ghostty +new-window --working-directory=$here" ]]
+[[ $(term com.mitchellh.ghostty.desktop false) == "omarchy-launch-terminal --dir=$here" ]]
+[[ $(term foot.desktop true) == "omarchy-launch-terminal --dir=$here" ]]
+if "$here/bin/open-terminal" --print "$here/nope" 2>/dev/null; then echo "open-terminal took a missing folder" >&2; exit 1; fi
 rm -rf "$shim"
 
 # Folder and branch names are untrusted: the only Text in the panel is

@@ -83,6 +83,7 @@ Panel {
 
   readonly property string cli: Qt.resolvedUrl("bin/projects-scan").toString().replace(/^file:\/\//, "")
   readonly property string markdownOpener: Qt.resolvedUrl("bin/open-markdown").toString().replace(/^file:\/\//, "")
+  readonly property string terminalOpener: Qt.resolvedUrl("bin/open-terminal").toString().replace(/^file:\/\//, "")
 
   // ---- data: the scanner's raw lines, kept per machine and root.
   // The machine shown: "" is this one, otherwise one of machineList.
@@ -601,7 +602,7 @@ Panel {
       Quickshell.execDetached(["xdg-open", dir + "/" + project.page])
     } else if (how === "files") Quickshell.execDetached(["xdg-open", dir])
     else if (how === "editor") Quickshell.execDetached(["omarchy-launch-editor", dir])
-    else Quickshell.execDetached(["omarchy-launch-terminal", "--dir=" + dir])
+    else Quickshell.execDetached([root.terminalOpener, dir])  // see bin/open-terminal
     root.close()
   }
 

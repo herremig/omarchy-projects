@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+### Fixed
+
+- Clicking a project opens the terminal in its folder when Ghostty is already running; it used to open in the folder Ghostty was started in.
+
 ## 0.12.0
 
 ### Added
