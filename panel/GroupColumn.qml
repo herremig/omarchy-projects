@@ -12,6 +12,7 @@ Column {
   // The widget (BarWidget.qml): its state, colours, sizes and strings.
   required property var ctl
   component PlainText: PanelText { ctl: groupColumn.ctl }
+  component IconCell: PanelIconCell { ctl: groupColumn.ctl }
 
   required property var modelData
   spacing: ctl.sp(1)
@@ -67,17 +68,17 @@ Column {
     delegate: ProjectRow { ctl: groupColumn.ctl }
   }
 
-  // Projects that were moved to another machine: click to go there.
+  // Projects that were moved to another machine: where each is, and the way
+  // to bring it back. There is nothing here to open.
   Repeater {
     model: groupColumn.modelData.moved
-    delegate: Rectangle {
+    delegate: Item {
       id: note
       required property var modelData
-      readonly property bool known: ctl.machineList.indexOf(modelData.to) !== -1
+      readonly property bool down: !ctl.remote && ctl.awayInfo.hosts[modelData.on] === "down"
+      readonly property bool gone: modelData.state === "gone"
       width: groupColumn.width
       height: ctl.sp(Style.spacing.popupRowHeight)
-      radius: Style.cornerRadius
-      color: noteMouse.containsMouse && known ? Style.hoverFill : "transparent"
 
       RowLayout {
         anchors.fill: parent
@@ -85,9 +86,9 @@ Column {
         anchors.rightMargin: ctl.sp(8)
         spacing: ctl.sp(7)
         PlainText {
-          text: "\u{F0256}"
+          text: "\u{F0379}"
           color: ctl.dim
-          font.pixelSize: ctl.fs(Style.font.title)
+          font.pixelSize: ctl.fs(Style.font.body)
           horizontalAlignment: Text.AlignHCenter
           Layout.preferredWidth: ctl.sp(18)
         }
@@ -96,19 +97,24 @@ Column {
           color: ctl.dim
           elide: Text.ElideRight
           Layout.fillWidth: true
+          Layout.leftMargin: ctl.sp(23)
         }
         PlainText {
-          text: ctl.tr.t("moved.to").arg(note.modelData.to)
-          color: note.known ? ctl.accent : ctl.dim
+          text: note.gone ? ctl.tr.t("away.gone").arg(note.modelData.on)
+            : note.down ? ctl.tr.t("away.down").arg(note.modelData.on)
+            : note.modelData.at > 0 ? ctl.tr.t("away.since").arg(note.modelData.on).arg(ctl.dayText(note.modelData.at))
+            : ctl.tr.t("away.on").arg(note.modelData.on)
+          color: note.gone ? ctl.orange : ctl.dim
           font.pixelSize: ctl.fs(Style.font.bodySmall)
         }
-      }
-      MouseArea {
-        id: noteMouse
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: note.known ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: ctl.follow(note.modelData)
+        IconCell {
+          visible: ctl.canMove && !ctl.remote
+          shown: Model.canBring(note.modelData, ctl.machineList, ctl.awayInfo)
+          glyph: "\u{F054D}"
+          tint: ctl.accent
+          tip: ctl.tr.t("tip.bring").arg(note.modelData.on)
+          onActivated: ctl.askMove(note.modelData.path, note.modelData.on, "")
+        }
       }
     }
   }

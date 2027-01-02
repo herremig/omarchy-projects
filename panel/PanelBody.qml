@@ -19,10 +19,12 @@ FocusScope {
   property alias field: field
   readonly property real gap: ctl.sp(12)
   readonly property bool onCommands: ctl.tab === "commands"
-  implicitHeight: head.implicitHeight + gap
+  // As tall as the list, or as a card over it when that needs more.
+  implicitHeight: Math.max(listHeight, ctl.sp(60) + (ctl.moving ? moveCard.implicitHeight : ctl.partsShown ? partsCard.implicitHeight : 0))
+  readonly property real listHeight: head.implicitHeight + gap
     + (onCommands ? Math.max(docScroll.docHeight, ctl.sp(160))
       : ctl.shown.groups.length > 0 ? groupsRow.implicitHeight : message.implicitHeight + ctl.sp(24))
-    + gap + footer.height
+    + gap + footer.height + ctl.sp(4) + about.height
 
   // The keyboard goes to whichever tab is showing.
   function refocus() {
@@ -138,7 +140,7 @@ FocusScope {
         font.pixelSize: ctl.fs(Style.font.bodySmall)
         color: ctl.scanInfo.offline ? ctl.orange : ctl.dim
         text: ctl.dragProject ? ctl.tr.t("drag.hint")
-          : !ctl.remote ? (ctl.canDrag && ctl.canArchive ? ctl.tr.t("hint.drag.both") : ctl.canDrag ? ctl.tr.t("hint.drag")
+          : !ctl.remote ? (ctl.canMove && ctl.canArchive ? ctl.tr.t("hint.drag.both") : ctl.canMove ? ctl.tr.t("hint.drag")
             : ctl.canArchive ? ctl.tr.t("hint.drag.archive") : "")
           : ctl.scanInfo.offline && ctl.scanInfo.scannedAt > 0
             ? (ctl.scanInfo.reason !== ""
@@ -159,6 +161,20 @@ FocusScope {
       text: "\u{F0026} " + ctl.problemText
       color: ctl.orange
       font.pixelSize: ctl.fs(Style.font.bodySmall)
+    }
+    // Jobs, links and launchers of projects that are not on this machine.
+    PlainText {
+      visible: !ctl.remote && !body.onCommands && ctl.partsInfo.left.length > 0
+      text: "\u{F0026} " + ctl.tr.tn("left.line", ctl.partsInfo.left.length).arg(ctl.fmt(ctl.partsInfo.left.length))
+      color: leftMouse.containsMouse ? ctl.accent : ctl.yellow
+      font.pixelSize: ctl.fs(Style.font.bodySmall)
+      MouseArea {
+        id: leftMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: ctl.showParts("", ctl.partsInfo.left)
+      }
     }
 
     RowLayout {
@@ -232,7 +248,7 @@ FocusScope {
           // The list of keys.
           case "help": ctl.helping = true; break
           // Reading a check's output, or the list of keys.
-          case "close": if (ctl.helping) ctl.helping = false; else ctl.hideCheck(); break
+          case "close": if (ctl.partsShown) ctl.partsShown = null; else if (ctl.helping) ctl.helping = false; else ctl.hideCheck(); break
           case "open": ctl.openCheck(); break
           case "scroll-down": checkCard.scrollBy(ctl.sp(40)); break
           case "scroll-up": checkCard.scrollBy(-ctl.sp(40)); break
@@ -240,6 +256,12 @@ FocusScope {
           case "page-up": checkCard.scrollBy(-checkCard.pageHeight * 0.9); break
           // The question before a move or an archive.
           case "yes": ctl.confirmMove(); break
+          case "next-target": ctl.cycleTarget(1); break
+          case "previous-target": ctl.cycleTarget(-1); break
+          case "parts-1": case "parts-2": case "parts-3":
+            if (Model.asksParts(ctl.movePlan)) ctl.moveParts = Model.PART_CHOICES[Number(action.slice(6)) - 1]
+            break
+          case "build": if (ctl.movePlan && ctl.movePlan.skipKb > 0) ctl.moveNoBuild = !ctl.moveNoBuild; break
           case "no": ctl.pendingMove = null; break
           // The list.
           case "down": ctl.move(1); break
@@ -261,6 +283,7 @@ FocusScope {
           case "rescan": ctl.scan(true); break
           case "new": ctl.startCreate(); break
           case "pin": ctl.togglePin(ctl.chosen); break
+          case "move": if (ctl.chosen) ctl.askMove(ctl.chosen.path, ctl.machine, ctl.remote ? "" : null); break
           case "archive": if (ctl.chosen) ctl.askArchive(ctl.chosen.path); break
           }
         }
@@ -363,9 +386,39 @@ FocusScope {
     }
   }
 
-  // The question a drop asks. Nothing moves until it is answered.
+  // The choices for a move. Nothing moves until they are confirmed.
   Overlay {
-    visible: ctl.pendingMove !== null
+    visible: ctl.moving
+    maxWidth: ctl.sp(640)
+    contentHeight: moveCard.implicitHeight
+
+    MoveCard {
+      id: moveCard
+      ctl: body.ctl
+      anchors.fill: parent
+      anchors.margins: ctl.sp(18)
+      onDone: field.forceActiveFocus()
+    }
+  }
+
+  // What a project has installed, or what others left behind.
+  Overlay {
+    visible: ctl.partsShown !== null
+    maxWidth: ctl.sp(720)
+    contentHeight: partsCard.implicitHeight
+    onDismissed: { ctl.partsShown = null; field.forceActiveFocus() }
+
+    PartsCard {
+      id: partsCard
+      ctl: body.ctl
+      anchors.fill: parent
+      anchors.margins: ctl.sp(18)
+    }
+  }
+
+  // The question before an archive.
+  Overlay {
+    visible: ctl.pendingMove !== null && !ctl.moving
     edge: ctl.orange
     contentHeight: ask.implicitHeight
 
@@ -442,5 +495,14 @@ FocusScope {
     id: footer
     ctl: body.ctl
     onCommands: body.onCommands
+    anchors.bottom: about.top
+    anchors.bottomMargin: ctl.sp(4)
+  }
+  PanelAbout {
+    id: about
+    ctl: body.ctl
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
   }
 }

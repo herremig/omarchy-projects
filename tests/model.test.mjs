@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "");
-const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, shellQuote, remoteCommand, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, rowOf, fitHints, pins };")();
+const M = new Function(src + "; return { parse, info, movable, canMove, moveProgram, moveArgs, MOVE_SCRIPT, machines, validHost, stats, view, age, heat, size, validName, parseThemeColors, doc, docPath, checkCommand, checkText, archiveRoot, archiveArgs, newProject, hasProject, createArgs, MAX_PROJECTS, SORTS, sortSetting, rootPath, remoteRootPath, settingProblems, checkMissing, tilde, keyAction, columnStep, rowOf, fitHints, pins, parts, partsState, away, canBring, movePlan, asksParts, projectMoveArgs, version };")();
 
 const NOW = 1_800_000_000;
 const DAY = 86400;
@@ -238,7 +238,7 @@ test("theme colours: only known names with hex values", () => {
 test("moved notes are listed with their group and follow the filter", () => {
   const text = sample + "\nM\twork\told-api\tmacbook\nM\tarchive\tgone\tmhomarchy01\nM\twork\tbad\t-oProxy\nM\twork\t.x\tmac";
   const g = M.parse(text);
-  assert.deepEqual(g.find(x => x.name === "work").moved, [{ name: "old-api", to: "macbook" }]);
+  assert.deepEqual(g.find(x => x.name === "work").moved, [{ name: "old-api", to: "macbook", at: 0 }]);
   assert.deepEqual(names(M.view(g, { now: NOW }))[0], "archive:gone>mhomarchy01");
   assert.deepEqual(names(M.view(g, { filter: "old" })), ["work:old-api>macbook"]);
   assert.deepEqual(names(M.view(g, { filter: "macbook" })), ["work:old-api>macbook"]);
@@ -260,12 +260,6 @@ test("machines: valid, distinct host names only", () => {
   assert.deepEqual(M.machines(null), []);
   assert.equal(M.machines(Array.from({ length: 30 }, (_, i) => "h" + i)).length, 8);
   assert.equal(M.validHost("user@host"), false);
-});
-
-test("remote command quotes hostile names", () => {
-  assert.equal(M.remoteCommand("~/Projects", "work/api"), `cd "$HOME"/'Projects'/'work/api' && exec "\${SHELL:-sh}" -l`);
-  assert.equal(M.remoteCommand("/srv/my code", "g/it's $(rm -rf ~)"), `cd '/srv/my code'/'g/it'\\''s $(rm -rf ~)' && exec "\${SHELL:-sh}" -l`);
-  assert.equal(M.shellQuote("a'b"), `'a'\\''b'`);
 });
 
 test("only plain paths may be moved, and only to or from this machine", () => {
@@ -316,8 +310,8 @@ test("page: only index.html is kept, and older lines have none", () => {
 
 test("columns are kept only for details some shown project has", () => {
   const g = M.parse(sample);
-  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, page: false, check: false, branch: true, dirty: true, ahead: true, behind: false });
-  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, page: false, check: false, branch: false, dirty: false, ahead: false, behind: false });
+  assert.deepEqual(M.view(g, { now: NOW }).cols, { readme: false, page: false, check: false, parts: false, branch: true, dirty: true, ahead: true, behind: false });
+  assert.deepEqual(M.view(g, { filter: "notes" }).cols, { readme: false, page: false, check: false, parts: false, branch: false, dirty: false, ahead: false, behind: false });
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 }) + "\tREADME.md"), {}).cols.readme, true);
   assert.equal(M.view(M.parse(P("w", "x", 0, { behind: 2 })), {}).cols.behind, true);
   assert.equal(M.view(M.parse(P("w", "x") + "\t\t0\tindex.html"), {}).cols.page, true);
@@ -439,4 +433,65 @@ test("only whole hints are shown in the room there is", () => {
   assert.equal(fit(3), "one");
   assert.equal(fit(2), "");
   assert.equal(fit(-5), "");
+});
+
+test("a note beside the project itself is out of date", () => {
+  const g = M.parse(sample + "\nM\twork\tapi\tmacbook\t1700000000\nM\twork\told\tmacbook\t1700000000");
+  assert.deepEqual(g.find(x => x.name === "work").moved, [{ name: "old", to: "macbook", at: 1700000000 }]);
+});
+
+test("where a moved project is, and whether it can come back", () => {
+  const g = M.parse("M\twork\ta\ttwo\t5\nM\twork\tb\ttwo\t5\nM\twork\tc\ttwo\t5\nM\twork\td\tfour\t5");
+  const known = M.away("H\ttwo\tup\nH\tthree\tdown\nH\t-x\tup\nW\twork/a\ttwo\there\nW\twork/b\tthree\tunknown\nW\twork/c\ttwo\tgone");
+  assert.deepEqual(known.hosts, { two: "up", three: "down" });
+  const notes = M.view(g, { away: known }).groups[0].moved;
+  assert.deepEqual(notes.map(n => [n.name, n.on, n.state]), [["a", "two", "here"], ["b", "three", "unknown"], ["c", "two", "gone"], ["d", "four", "unknown"]]);
+  assert.deepEqual(notes.map(n => M.canBring(n, ["two", "three"], known)), [true, false, false, false]);
+  // Before the machines have answered, a note is taken at its word.
+  assert.equal(M.canBring(M.view(g, {}).groups[0].moved[0], ["two"], M.away("")), true);
+  assert.deepEqual(names(M.view(g, { away: known, filter: "three" })), ["work:b>two"]);
+  assert.equal(M.view(g, { filter: "away" }).groups[0].moved.length, 4);
+  assert.equal(M.view(g, {}).flat.length, 0);
+});
+
+test("installed parts go with their project, leftovers on their own", () => {
+  const p = M.parts("I\twork/api\tjob\trunning\tapi.timer\t0\nI\twork/api\tcommand\t\tapi\t1\nO\twork/old\tjob\toff\told.service\nI\twork/api\tvirus\t\tx\t0\nI\t../x\tjob\ton\ty\t0\njunk");
+  assert.deepEqual(p.byPath["p:work/api"], [{ type: "job", state: "running", name: "api.timer", hand: false }, { type: "command", state: "", name: "api", hand: true }]);
+  assert.deepEqual(p.left, [{ type: "job", state: "off", name: "old.service", hand: false, path: "work/old" }]);
+  const v = M.view(M.parse(sample), { parts: p.byPath });
+  assert.ok(v.cols.parts);
+  assert.deepEqual(M.view(M.parse(sample), { parts: p.byPath, filter: "installed" }).flat.map(x => x.name), ["api"]);
+  assert.equal(M.partsState([{ state: "off" }, { state: "failed" }, { state: "on" }]), "failed");
+  assert.equal(M.partsState([]), "");
+});
+
+test("a move's plan is read, bounded, and asks only about what it can change", () => {
+  const plan = M.movePlan('{"parts":[{"type":"job","name":"a.timer","state":"on","hand":false},{"type":"x","name":"y"},null],"busy":["ba\\u0007sh"],"sizeKb":10,"skipKb":4}');
+  assert.deepEqual(plan, { parts: [{ type: "job", name: "a.timer", state: "on", hand: false }], blind: false, busy: ["bash"], sizeKb: 10, skipKb: 4 });
+  assert.ok(M.asksParts(plan));
+  assert.equal(M.asksParts({ parts: [{ hand: true }] }), false);
+  for (const bad of ["", "null", "[]", '{"parts":3}', "ssh: no"]) assert.equal(M.movePlan(bad), null, bad);
+});
+
+test("the built-in mover gets every choice, and nothing unfit", () => {
+  const m = { path: "work/api", from: "", to: "two", parts: "setup", nobuild: true, busy: true };
+  assert.deepEqual(M.projectMoveArgs("/p/move", "/r", "~/R", m, "one").slice(7),
+    ["/p/move", "run", "/r", "~/R", "work/api", "", "two", "one", "setup", "nobuild", "busy-ok"]);
+  assert.deepEqual(M.projectMoveArgs("/p/move", "/r", "~/R", { path: "work/api", from: "two", to: "", parts: "leave" }, "one").slice(11),
+    ["work/api", "two", "", "one", "leave", "all"].slice(0));
+  for (const bad of [{ path: "work/$(x)" }, { to: null }, { to: "-o" }, { parts: "" }, { from: "three" }])
+    assert.equal(M.projectMoveArgs("/p/move", "/r", "~/R", { ...m, ...bad }, "one"), null, JSON.stringify(bad));
+});
+
+test("keys on the move card", () => {
+  const key = (k, mods) => M.keyAction("move", k, mods || {}, true);
+  assert.deepEqual(["Return", "Escape", "Tab", "Backtab", "1", "3", "B", "Down"].map(k => key(k)),
+    ["yes", "no", "next-target", "previous-target", "parts-1", "parts-3", "build", "none"]);
+  assert.equal(M.keyAction("list", "M", { ctrl: true }, true), "move");
+  assert.equal(M.keyAction("list", "M", {}, true), "");
+});
+
+test("version comes from the manifest", () => {
+  assert.equal(M.version('{"version":"0.12.0"}'), "0.12.0");
+  for (const bad of ["", "{}", '{"version":"<b>"}']) assert.equal(M.version(bad), "");
 });

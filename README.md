@@ -25,11 +25,14 @@ It expects this layout, where the first folder is the group and the second is th
   - a markdown icon when it has a `README.md`; click it to read the file in your default markdown program;
   - a globe icon when it has an `index.html` at its top; click it to open the page in your browser;
   - a clipboard icon for the result of your check program, when you have set one (see [Checking projects](#checking-projects)); click it to read, in the panel, what the program said;
+  - a cog when it has something installed on this machine: background jobs, plugins, commands or launchers (see [What a project has installed](#what-a-project-has-installed)); click it for the list;
   - uncommitted (`●`) and unpushed (`↑`) counts;
-  - how long ago it was worked on, and its size.
-- **The footer** — a legend counting the projects with a remote, local-only and without git; and, for the project under the pointer or the keyboard cursor, the exact date, branch, git state, changes and size.
+  - how long ago it was worked on, and its size;
+  - with other machines set, an icon to move it to one of them.
+- **Projects that were moved away**, dimmed, with the machine each is on and an arrow to bring it back.
+- **The footer** — a legend counting the projects with a remote, local-only and without git; and, for the project under the pointer or the keyboard cursor, the exact date, branch, git state, changes and size. The last line has the version, the command that installs the plugin (click to copy it) and a link to this page.
 
-Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too, and so do `check-ok`, `check-findings` and `check-failed`.
+Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no-git` work as filter words too, and so do `check-ok`, `check-findings`, `check-failed`, `installed` and `away`.
 
 ![Filtering the list by typing](docs/filter.png)
 
@@ -47,6 +50,7 @@ Type to filter by group, name, branch or kind. `git-remote`, `git-local` and `no
 | Switch between the Projects and Commands tabs | The tabs at the top | `F1` |
 | Pin it to the top of its group, or unpin it | | `Ctrl+P` |
 | Add a project (see [Adding a project](#adding-a-project)) | `New` | `Ctrl+N` |
+| Move it to another machine, or bring it here (see [Moving a project](#moving-a-project-to-another-machine)) | The last icon on the row, or drag it onto a machine | `Ctrl+M` |
 | Archive it (see [Archiving a project](#archiving-a-project)) | Drag it onto `Archive` | `Ctrl+Delete` |
 | Rescan projects and sizes | The refresh button | `Ctrl+R` |
 | See every key | | `?` with an empty filter, or `Ctrl+H` |
@@ -92,6 +96,8 @@ A project is checked again only when something in it changed since its last chec
 omarchy plugin add https://github.com/herremig/omarchy-projects --enable
 ```
 
+Update it later with `omarchy plugin update herremig.projects`, then `omarchy restart shell`. Install it this way on every machine rather than linking the bar to a working copy: a working copy is a project, and projects move.
+
 It lands in the center of the bar. Move it with `omarchy bar move herremig.projects --section right`.
 
 ## Settings
@@ -116,25 +122,41 @@ omarchy bar set herremig.projects remoteRoot '~/Projects'   # the folder over th
 
 Each name is a host `ssh` can reach without asking for a password (a key, and an entry in `~/.ssh/config` if the name needs one). A row of machine buttons then appears at the top of the panel; `Ctrl+Tab` steps through them.
 
-- A machine is scanned only when you select it or rescan. Nothing is installed or written on it: the scanner is piped to `bash` over SSH, and works with the tools on Linux and macOS.
+- A machine's projects are scanned only when you select it or rescan. Opening the panel also asks each machine for the names of its projects, to tell which machines answer and where the ones moved off this machine are. Nothing is installed or written on it: the scanner is piped to `bash` over SSH, and works with the tools on Linux and macOS.
 - Scans of a machine share one SSH connection, kept open for two minutes, so they stay under a firewall's connection rate limit (such as `ufw limit ssh`).
 - When a machine can't be reached, the panel shows the projects from the last scan that worked and says why and how old that is.
-- Clicking a remote project opens a terminal with an SSH session in its folder. The file manager and editor actions are for this machine only.
-- A `<project>.moved-to-<machine>` file beside your projects is shown as a note that the project moved; click it to jump to that machine.
+- Only projects on this machine open. One on another machine can only be brought here.
 
 ### Moving a project to another machine
 
-The plugin does not move anything itself, but it can hand a move to a program of yours:
+Click the folder icon at the end of a project's row, press `Ctrl+M`, or drag the project onto a machine button. The panel asks which machine, leaving out any that don't answer, and shows what it knows first: how much there is to copy, which programs are working in the folder, and what the project has installed. The move then runs in a terminal.
+
+- Every file is copied and compared by checksum before the original is removed. If anything differs, or the connection drops, the original stays whole; run the move again to carry on.
+- A project that is already on the other machine is never overwritten.
+- A `<project>.moved-to-<machine>` note stays where the project was. The panel shows it dimmed, with the machine it is on; the arrow brings it back. A project that moved on from there is followed.
+- Build output (`target`, `node_modules`, virtualenvs and caches, when they look like it and git keeps nothing in them) can be left out. It is then gone, to be built again.
+- One end of a move is always this machine, and only projects whose group and name are plain (letters, digits, dot, dash, underscore) can move.
+- Both machines need `rsync` 3; on macOS, `brew install rsync`. Nothing is installed on the other one.
+
+### What a project has installed
+
+A project can have parts outside its folder that stop working when it moves. The panel finds systemd user services and timers, Omarchy plugins, commands in `~/.local/bin` or `~/bin`, and launchers that are links into the project or name its folder. When you move one that has any, you choose:
+
+- **Set up on the other machine** — taken off this one and set up there: jobs are enabled and started as they were, and plugins keep their place on the bar and their settings.
+- **Take off** — taken off this one, and kept in `~/.local/state/herremig.projects/parts` to put back if the project returns and is set up again.
+- **Leave** — nothing is touched.
+
+Nothing that is already there is overwritten; what could not be done is listed in the terminal as "By hand", and so are system services and scripts of your own, which are never changed. Containers are not looked for.
+
+Parts whose project is not on this machine are counted in a line at the top; click it to see them.
+
+### A move program of your own
 
 ```bash
 omarchy bar set herremig.projects moveCommand move-project   # a program name or path, no arguments
 ```
 
-It is run as `<program> <group>/<project> <from-machine> <to-machine>`, with this machine's host name as one of the two. With that set, drag a project onto a machine button: the buttons it can go to light up, and dropping asks before anything happens. The move then runs in a terminal, so you see its progress and any error.
-
-- One end of a move is always this machine: a project goes out to another machine or comes back.
-- Only projects whose group and name are plain (letters, digits, dot, dash, underscore) can be dragged.
-- What "move" means, and how safe it is, is up to your program. Make it copy and verify before it removes anything.
+It is used in place of the built-in one, run as `<program> <group>/<project> <from-machine> <to-machine>`, with this machine's host name as one of the two. The panel then asks only for the machine.
 
 ## Adding a project
 
@@ -173,6 +195,7 @@ omarchy-shell herremig.projects commands   # open it on the Commands tab
 omarchy-shell herremig.projects check work/api   # open it on what the check program said about a project
 omarchy-shell herremig.projects machine laptop   # open it on another machine's projects
 omarchy-shell herremig.projects move work/api laptop   # ask to move a project; you confirm in the panel
+omarchy-shell herremig.projects bring work/api laptop  # ask to bring one back
 omarchy-shell herremig.projects add        # add a project: the name box, or your create command
 omarchy-shell herremig.projects archive work/api   # ask to archive a project; you confirm in the panel
 omarchy-shell herremig.projects refresh    # rescan projects and sizes
@@ -182,7 +205,7 @@ Bind the first to a key in `~/.config/hypr/bindings.conf` to summon it without t
 
 ## Privacy
 
-Nothing leaves your machines. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It connects only to the machines you list, over your own SSH. It runs only while the panel is open, keeps its last results in `~/.cache/herremig.projects/`, and your pins in `~/.local/state/herremig.projects/`.
+Nothing leaves your machines. The plugin reads folder names, file times and sizes under your projects folder and asks git for each repository's branch and status, without changing anything. It connects only to the machines you list, over your own SSH, each time the panel opens. It runs only while the panel is open, keeps its last results in `~/.cache/herremig.projects/`, and your pins, and the parts taken off this machine by a move, in `~/.local/state/herremig.projects/`.
 
 ## Uninstall
 
@@ -200,6 +223,6 @@ omarchy plugin validate .
 
 `Model.js` holds the rules and is what the tests exercise; `BarWidget.qml` holds the settings, state and actions; `panel/` draws the panel, one file per part; `bin/` reads the projects.
 
-The tests need `node`, `python3`, `git`, `zip` and `unzip`, and lint the scripts when `shellcheck` is installed. They run on every push and pull request.
+The tests need `node`, `python3`, `git`, `rsync`, `zip` and `unzip`, and lint the scripts when `shellcheck` is installed. They run on every push and pull request.
 
 MIT licensed.

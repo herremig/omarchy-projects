@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "herremig.projects",
   "name": "Projects",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "author": "herremig",
   "license": "MIT",
   "description": "A control center for the projects under ~/Projects, on this machine and others over SSH: grouped by first-level folder and sorted by name, with a filter, git state, last activity and disk use.",
@@ -100,8 +100,8 @@
       {
         "key": "moveCommand",
         "type": "string",
-        "label": "Move program",
-        "description": "Run as <program> <group>/<project> <from-machine> <to-machine>. A name or path, no arguments.",
+        "label": "Move program of your own",
+        "description": "Empty for the built-in one. Run as <program> <group>/<project> <from-machine> <to-machine>; a name or path, no arguments.",
         "defaultValue": ""
       }
     ]

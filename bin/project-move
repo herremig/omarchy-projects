@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Moves a project between this machine and another one over SSH: copies the
+# folder, compares every file by checksum, and only then removes the original.
+#
+#   project-move plan <root> <remote-root> <group>/<project> <from>
+#   project-move run <root> <remote-root> <group>/<project> <from> <to> <this-machine>
+#                    <leave|off|setup> <all|nobuild> [busy-ok]
+#
+# <from> and <to> are a host name, or empty for this machine, which is always
+# one end. "plan" prints, as JSON, what there is to know before a move (see
+# bin/project-parts). In "run":
+#   leave    what the project has installed stays as it is
+#   off      its jobs, plugins, commands and launchers are taken off <from>
+#   setup    the same, and they are set up on <to>
+#   nobuild  build output that can be made again is not copied
+#
+# The copy is made under a hidden name and only takes the project's own once
+# every file in it is verified, so a move that stops half-way never looks like
+# a project, and running it again carries on. Until then <from> is untouched,
+# but for its jobs, which are stopped while copying and started again if the
+# move fails. A project that is already on <to> is never overwritten. A
+# <project>.moved-to-<to> note is left where the folder was.
+#
+# Nothing is installed on the other machine, which needs bash and rsync 3, and
+# python3 for the parts. Works with bash 3.2 and the BSD tools on macOS there.
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+die() { echo "project-move: $*" >&2; exit 1; }
+valid_host() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]; }
+
+mode=${1:-} root=${2:-} remote_root=${3:-} path=${4:-} from=${5:-}
+case $mode in
+plan) (( $# == 5 )) || die "usage: project-move plan <root> <remote-root> <group>/<project> <from>"; to="" ;;
+run)
+  (( $# == 9 || $# == 10 )) || die "usage: project-move run <root> <remote-root> <group>/<project> <from> <to> <this-machine> <leave|off|setup> <all|nobuild> [busy-ok]"
+  to=$6 me=$7 parts=$8 what=$9 busy_ok=${10:-}
+  valid_host "$me" || die "not a machine name: $me"
+  [[ $parts =~ ^(leave|off|setup)$ && $what =~ ^(all|nobuild)$ ]] || die "unknown choice: $parts $what"
+  [[ -z $from && -n $to || -n $from && -z $to ]] || die "this machine must be one end of the move"
+  ;;
+*) die "usage: project-move plan|run ..." ;;
+esac
+[[ $path =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "not a <group>/<project> path: $path"
+host=$from$to
+[[ -z $host ]] || valid_host "$host" || die "not a machine name: $host"
+group=${path%/*} name=${path#*/}
+
+ssh_dir="${XDG_RUNTIME_DIR:-$HOME/.cache/herremig.projects}"
+mkdir -p "$ssh_dir"
+# The scanner's shared connection (see bin/projects-scan).
+ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=3
+  -o ControlMaster=auto -o ControlPersist=120 -o "ControlPath=$ssh_dir/herremig.projects-%C")
+
+# Runs a script, with arguments, on one end: "here" or "there". Given to bash
+# on its stdin, so the login shell over there never reads it.
+on() {
+  local side=$1 script=$2
+  shift 2
+  if [[ $side == here ]]; then bash -s -- "$@" <<<"$script"
+  else "${ssh_cmd[@]}" "$host" "bash -s -- $(printf '%q ' "$@")" <<<"$script"
+  fi
+}
+# bin/project-parts on one end.
+parts_on() {
+  local side=$1
+  shift
+  if [[ $side == here ]]; then python3 -I "$here/project-parts" "$@"
+  else "${ssh_cmd[@]}" "$host" "python3 -I - $(printf '%q ' "$@")" <"$here/project-parts"
+  fi
+}
+
+if [[ -z $from ]]; then src=here dst=there; else src=there dst=here; fi
+# A root as its own machine sees it.
+resolve='r=$1; case $r in "~") r=$HOME ;; "~/"*) r=$HOME/${r#"~/"} ;; esac; [ -d "$r" ] && printf "%s" "${r%/}"'
+here_root=$(on here "$resolve" "$root") || die "no such folder: $root"
+if [[ -n $host ]]; then
+  "${ssh_cmd[@]}" "$host" true || die "cannot reach $host over SSH"
+  there_root=$(on there "$resolve" "$remote_root") || die "$host has no folder $remote_root"
+fi
+if [[ $src == here ]]; then src_root=$here_root dst_root=${there_root:-}; else src_root=$there_root dst_root=$here_root; fi
+from_name=${from:-${me:-this machine}} to_name=${to:-${me:-}}
+
+if [[ $mode == plan ]]; then
+  # Without Python over there the folder can still move; its parts are not known.
+  if ! on "$src" 'command -v python3 >/dev/null 2>&1'; then
+    on "$src" '[ -d "$1" ]' "$src_root/$path" || die "no such project on $from_name: $path"
+    echo '{"parts":[],"busy":[],"sizeKb":-1,"skipKb":0,"blind":true}'
+    exit 0
+  fi
+  parts_on "$src" plan "$src_root" "$path"
+  exit
+fi
+
+src_dir="$src_root/$path" dst_dir="$dst_root/$path" partial="$dst_root/$group/.$name.moving"
+kept="$from_name still has the whole project. Nothing was removed"
+
+tmp=$(mktemp -d) || exit 1
+stopped="" bundle=""
+# Whatever happens before the original is gone, its jobs run again.
+finish() {
+  local status=$?
+  if [[ -n $stopped ]]; then parts_on "$src" start "$src_root" "$path" "$bundle"; fi
+  rm -rf -- "$tmp"
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+
+exec 9>"$ssh_dir/herremig.projects-move.lock"
+flock -n 9 || die "another move is running on this machine"
+
+on "$src" '[ -d "$1" ] && [ ! -L "$1" ]' "$src_dir" || die "$from_name has no project $path"
+on "$dst" '[ ! -L "$1" ] && { [ ! -e "$1" ] || rmdir "$1" 2>/dev/null; }' "$dst_dir" || die "$to_name already has $path. $kept"
+find_rsync='for r in /opt/homebrew/bin/rsync /usr/local/bin/rsync "$(command -v rsync)"; do [ -x "$r" ] && "$r" --version 2>/dev/null | head -n 1 | grep -q "version 3" && { echo "$r"; exit 0; }; done; exit 1'
+rsync_here=$(on here "$find_rsync") || die "rsync 3 is needed here"
+rsync_there=$(on there "$find_rsync") || die "rsync 3 is needed on $host (on macOS: brew install rsync)"
+
+python=1
+on "$src" 'command -v python3 >/dev/null 2>&1' || python=""
+[[ -n $python || ( $parts == leave && $what == all ) ]] || die "python3 is needed on $from_name for that. $kept"
+[[ $parts != setup ]] || on "$dst" 'command -v python3 >/dev/null 2>&1' || die "python3 is needed on $to_name to set up its parts. $kept"
+
+plan=""
+if [[ -n $python ]]; then
+  plan=$(parts_on "$src" plan "$src_root" "$path") || die "could not look at the project. $kept"
+  users=$(python3 -I -c 'import json, sys; print(", ".join(json.loads(sys.argv[1])["busy"]))' "$plan")
+  if [[ -n $users && $busy_ok != busy-ok ]]; then
+    echo "In use on $from_name by: $users"
+    read -r -p "Move it anyway? [y/N] " answer
+    [[ $answer == [yY]* ]] || die "not moved. $kept"
+  fi
+fi
+
+: >"$tmp/skip"
+if [[ $what == nobuild ]]; then
+  parts_on "$src" skips "$src_root" "$path" >"$tmp/skips" || die "could not list the build output. $kept"
+  while IFS= read -r -d '' skip; do printf '/%s/\n' "$skip"; done <"$tmp/skips" >"$tmp/skip"
+fi
+
+# Room for it over there, as far as the two can say.
+need=$(on "$src" 'du -sk "$1" 2>/dev/null | cut -f1' "$src_dir")
+if [[ $what == nobuild ]]; then
+  need=$((need - $(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["skipKb"])' "$plan")))
+fi
+free=$(on "$dst" 'df -Pk "$1" | awk "NR == 2 { print \$4 }"' "$dst_root")
+if [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] && (( need > free )); then
+  die "$to_name has $((free / 1024)) MB free and the project needs $((need / 1024)) MB. $kept"
+fi
+
+if [[ $parts != leave ]]; then
+  bundle=$(parts_on "$src" bundle "$src_root" "$path") || die "could not read its parts. $kept"
+  stopped=1
+  parts_on "$src" stop "$src_root" "$path" "$bundle" || die "$kept"
+fi
+
+ssh_line=$(printf '%q ' "${ssh_cmd[@]}")
+if [[ $src == here ]]; then a="$src_dir/" b="$host:$partial/"; else a="$host:$src_dir/" b="$partial/"; fi
+sync_dirs() {
+  "$rsync_here" -aHs --delete --delete-excluded --exclude-from="$tmp/skip" -e "$ssh_line" --rsync-path="$rsync_there" "$@" "$a" "$b"
+}
+
+on "$dst" 'mkdir -p "$1"' "$partial" || die "cannot write in $dst_root on $to_name. $kept"
+echo "Copying $path from $from_name to $to_name"
+sync_dirs --info=progress2 || die "the copy did not complete. $kept. Run the move again to carry on"
+echo "Comparing every file"
+sync_dirs -c -n --out-format='%i %n' >"$tmp/differs" || die "the copy could not be compared. $kept"
+# A folder's own time changes as files are put in it; nothing else may differ.
+differs=$(grep -vE '^[.c]d[^ ]* ' "$tmp/differs" | grep -c .)
+if (( differs > 0 )); then
+  grep -vE '^[.c]d[^ ]* ' "$tmp/differs" | head -n 10 | sed 's/^[^ ]* /  /' >&2
+  die "$differs file(s) changed or did not copy. $kept. Is it in use?"
+fi
+on "$dst" '[ ! -e "$2" ] && mv "$1" "$2"' "$partial" "$dst_dir" || die "could not put the project in place on $to_name. $kept"
+
+# From here the project is on both, whole and checked. Folders without write
+# permission would stop the removal.
+on "$src" 'cd / && find "$1" -type d ! -perm -u+w -exec chmod u+w {} + ; rm -rf -- "$1"; [ ! -e "$1" ]' "$src_dir" ||
+  die "$to_name has the whole project, but it could not be removed from $from_name: $src_dir"
+stopped=""
+on "$dst" 'rm -f -- "$1".moved-to-*' "$dst_dir"
+on "$src" 'printf "Moved to %s on %s\n" "$2" "$(date "+%Y-%m-%d %H:%M")" >"$1.moved-to-$2"' "$src_dir" "$to_name"
+echo "Moved $path from $from_name to $to_name"
+
+if [[ $parts != leave ]]; then
+  echo "On $from_name:"
+  how=remove; [[ $parts == off ]] && how=shelve
+  parts_on "$src" "$how" "$src_root" "$path" "$bundle" | sed 's/^/  /'
+fi
+if [[ $parts == setup ]]; then
+  echo "On $to_name:"
+  parts_on "$dst" apply "$dst_root" "$path" "$bundle" | sed 's/^/  /'
+fi
+if [[ -n $plan ]]; then
+  python3 -I -c 'import json, sys
+for p in json.loads(sys.argv[1])["parts"]:
+    if p["hand"]: print("By hand on " + sys.argv[2] + ": " + p["type"] + " " + p["name"])' "$plan" "$from_name"
+fi
+exit 0

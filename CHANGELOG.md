@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+
+- Move a project to another machine from its row, with `Ctrl+M` or by dragging it; no program of your own is needed any more, and it works from either machine. Every file is compared before the original is removed.
+- Projects that were moved away are shown dimmed with the machine they are on, followed from machine to machine, with an arrow to bring them back.
+- A cog marks projects with background jobs, plugins, commands or launchers installed on this machine. A move asks whether to set them up on the other machine, take them off, or leave them.
+- A line at the top counts installed things whose project is not on this machine.
+- A move can leave out build output, and warns about programs working in the project.
+- The last line shows the version, the install command and a link to GitHub.
+
+### Changed
+
+- Only projects on this machine open. One on another machine can only be brought here; the SSH terminal is gone.
+- `moveCommand` is now only for using a program of your own.
+- Keyboard hints at the bottom are shown whole or not at all.
+
 ## 0.11.0
 
 ### Changed

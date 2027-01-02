@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""What a project has installed on this machine, outside its own folder.
+
+  project-parts list <root>                   every project's parts, and leftovers
+  project-parts plan <root> <group>/<project> one project, before a move, as JSON
+  project-parts skips <root> <path>           its build output, NUL separated
+  project-parts bundle <root> <path>          its parts, packed for another machine
+  project-parts stop|start <root> <path> <bundle>
+                                              its running jobs, around a copy
+  project-parts remove <root> <path> <bundle> take its parts off this machine
+  project-parts shelve <root> <path> <bundle> the same, to put back on its return
+  project-parts apply <root> <path> <bundle>  set them up on this machine
+
+A part is a systemd user service or timer, an Omarchy plugin, a command in
+~/.local/bin or ~/bin, or an app launcher that is a link into the project or
+names its folder. System units and scripts of your own are reported, never
+changed.
+
+"list" prints tab-separated lines:
+  I <group>/<project> <type> <state> <name> <hand 0|1>
+  O <group>/<project> <type> <state> <name>   a part whose project is not here
+Both keep what they removed in ~/.local/state/herremig.projects/parts; "apply"
+puts back what was shelved there. Nothing that is already there is overwritten.
+bin/project-move runs this file on another machine through SSH's stdin, so it
+uses the standard library only.
+"""
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zlib
+
+HOME = os.path.expanduser("~").rstrip("/")
+UNITS = ".config/systemd/user"
+PLUGINS = ".config/omarchy/plugins"
+APPS = (".local/share/applications", ".config/autostart")
+BINS = (".local/bin", "bin")
+NAME = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
+PATH = re.compile(NAME + "/" + NAME + r"\Z")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "herremig.projects/parts")
+MAX_TEXT = 65536
+
+os.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/share/omarchy/bin:" + HOME + "/.local/bin"
+if os.path.isdir("/usr/share/omarchy"):
+    os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+if os.path.isdir("/run/user/%d" % os.getuid()):
+    os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+
+
+def die(text):
+    sys.exit("project-parts: " + text)
+
+
+def run(*args):
+    """(worked, output), never raising."""
+    try:
+        p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=30)
+        return p.returncode == 0, p.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_TEXT + 1)
+        return "" if len(data) > MAX_TEXT or b"\0" in data else data.decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def entries(folder):
+    try:
+        return sorted(n for n in os.listdir(os.path.join(HOME, folder)) if not n.startswith("."))
+    except OSError:
+        return []
+
+
+def forms(path):
+    """The ways a file may write a path: in full, or from the home folder."""
+    out = [path]
+    if path.startswith(HOME + "/"):
+        rel = path[len(HOME):]
+        out += ["%h" + rel, "~" + rel, "$HOME" + rel, "${HOME}" + rel]
+    return out
+
+
+class Finder:
+    def __init__(self, root):
+        self.root = root.rstrip("/")
+        self.ref = re.compile("(?:" + "|".join(re.escape(f) for f in forms(self.root)) + ")/("
+                              + NAME + "/" + NAME + ")")
+        self.commands = []  # (pattern, project)
+        self.items = []
+        self.find()
+
+    def under(self, target):
+        """The project a path is in, and the rest of the path."""
+        for base in {self.root, os.path.realpath(self.root)}:
+            if target.startswith(base + "/"):
+                bits = target[len(base) + 1:].split("/", 2)
+                if len(bits) >= 2 and PATH.match(bits[0] + "/" + bits[1]):
+                    return bits[0] + "/" + bits[1], bits[2] if len(bits) > 2 else ""
+        return None, None
+
+    def named(self, text):
+        """The projects a file's text names, comments aside."""
+        lines = [l for l in text.split("\n") if not l.lstrip().startswith(("#", ";"))]
+        text = "\n".join(lines)
+        found = [m.rstrip(".") for m in self.ref.findall(text)]
+        found += [project for pattern, project in self.commands if pattern.search(text)]
+        return sorted(set(found))
+
+    def add(self, project, kind, name, file, link=None, hand=False):
+        self.items.append({"project": project, "type": kind, "name": name, "file": file,
+                           "link": link, "hand": hand, "state": ""})
+
+    def look(self, folder, name, kind, text=None, hand=False):
+        full = os.path.join(HOME, folder, name)
+        if os.path.islink(full):
+            target = os.path.normpath(os.path.join(os.path.dirname(full), os.readlink(full)))
+            project, rest = self.under(target)
+            if project:
+                self.add(project, kind, name, folder + "/" + name, link=rest)
+                return
+        if text is not None:
+            for project in self.named(text):
+                self.add(project, kind, name, folder + "/" + name, hand=hand)
+
+    def find(self):
+        for name in entries(PLUGINS):
+            self.look(PLUGINS, name, "plugin")
+        for folder in BINS:
+            for name in entries(folder):
+                full = os.path.join(HOME, folder, name)
+                script = ""
+                if not os.path.islink(full):
+                    try:
+                        with open(full, "rb") as f:
+                            script = read(full) if f.read(2) == b"#!" else ""
+                    except OSError:
+                        pass
+                self.look(folder, name, "command", script, hand=True)
+        for item in self.items:
+            if item["type"] == "command" and item["link"] is not None:
+                spelled = "|".join(re.escape(f) for f in forms(os.path.join(HOME, item["file"])))
+                self.commands.append((re.compile("(?:" + spelled + r")(?![\w./-])"), item["project"]))
+        for folder in APPS:
+            for name in entries(folder):
+                if name.endswith(".desktop"):
+                    self.look(folder, name, "app", read(os.path.join(HOME, folder, name)))
+        self.jobs(UNITS, False)
+        self.jobs("/etc/systemd/system", True)
+        self.states()
+
+    def jobs(self, folder, hand):
+        names = [n for n in entries(folder) if n.endswith((".service", ".timer"))]
+        for name in names:
+            full = os.path.join(HOME, folder, name)
+            text = read(full)
+            for extra in entries(folder + "/" + name + ".d"):
+                text += "\n" + read(full + ".d/" + extra)
+            self.look(folder, name, "job", text, hand)
+        # A timer belongs with the service it starts.
+        owned = {i["name"]: i["project"] for i in self.items if i["type"] == "job"}
+        for name in names:
+            if not name.endswith(".timer") or name in owned:
+                continue
+            full = os.path.join(HOME, folder, name)
+            unit = re.search(r"^Unit=(\S+)", read(full), re.M)
+            project = owned.get(unit.group(1) if unit else name[:-6] + ".service")
+            if project and not os.path.islink(full):
+                self.add(project, "job", name, folder + "/" + name, hand=hand)
+
+    def states(self):
+        for hand, scope in ((False, ["--user"]), (True, [])):
+            jobs = [i for i in self.items if i["type"] == "job" and i["hand"] == hand]
+            if not jobs or not shutil.which("systemctl"):
+                continue
+            out = run("systemctl", *scope, "show", "-p", "Id,ActiveState,UnitFileState",
+                      *sorted({i["name"] for i in jobs}))[1]
+            seen = {}
+            for block in out.split("\n\n"):
+                d = dict(l.split("=", 1) for l in block.split("\n") if "=" in l)
+                seen[d.get("Id")] = d
+            for i in jobs:
+                d = seen.get(i["name"], {})
+                i["active"] = d.get("ActiveState") in ("active", "activating", "reloading")
+                i["enabled"] = d.get("UnitFileState") in ("enabled", "enabled-runtime")
+                i["state"] = ("failed" if d.get("ActiveState") == "failed" else "running" if i["active"]
+                              else "on" if i["enabled"] else "off")
+        config = bar_config()
+        for i in self.items:
+            if i["type"] == "plugin":
+                i["section"], i["entry"] = placed(config, i["name"])
+                i["state"] = "on" if i["entry"] is not None else "off"
+
+    def of(self, project):
+        return [i for i in self.items if i["project"] == project]
+
+
+def bar_config():
+    try:
+        return json.loads(read(HOME + "/.config/omarchy/shell.json") or "{}")
+    except ValueError:
+        return {}
+
+
+def placed(config, name):
+    """Where a plugin is on the bar, and its settings there."""
+    try:
+        for section, widgets in config.get("bar", {}).get("layout", {}).items():
+            for w in widgets:
+                if w.get("id") == name:
+                    return section, w
+        for p in config.get("plugins", []):
+            if p.get("id") == name:
+                return "", p
+    except AttributeError:
+        pass
+    return "", None
+
+
+def skips(folder):
+    """Build output and installed dependencies: folders a build makes again.
+    Each has to look like one, not only be called one, and hold nothing that
+    git keeps."""
+    out = []
+    for top, dirs, files in os.walk(folder):
+        for d in list(dirs):
+            full = os.path.join(top, d)
+            if os.path.islink(full):
+                continue
+            if d == ".git":
+                dirs.remove(d)
+                continue
+            has = lambda *n: os.path.exists(os.path.join(full, *n))
+            if not (d == "node_modules" and "package.json" in files
+                    or d == "target" and has("CACHEDIR.TAG") and "Cargo.toml" in files
+                    or d in (".venv", "venv") and has("pyvenv.cfg")
+                    and ({"requirements.txt", "pyproject.toml", "uv.lock"} & set(files))
+                    or d in ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
+                    or d in (".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache") and "package.json" in files):
+                continue
+            dirs.remove(d)
+            rel = os.path.relpath(full, folder)
+            if re.search(r"[*?\[\\\n]", rel):
+                continue
+            if run("git", "-C", folder, "ls-files", "--", rel) [1] and os.path.exists(folder + "/.git"):
+                continue
+            out.append(rel)
+    return out
+
+
+def kilobytes(paths):
+    total = 0
+    for at in range(0, len(paths), 200):
+        try:
+            out = subprocess.run(["du", "-sk", "--"] + paths[at:at + 200], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace")
+            total += sum(int(l.split("\t")[0]) for l in out.split("\n") if l.split("\t")[0].isdigit())
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return total
+
+
+def busy(folder):
+    """The programs working in the folder, by name."""
+    found = set()
+    real = os.path.realpath(folder)
+    for pid in os.listdir("/proc") if os.path.isdir("/proc/self") else []:
+        if pid.isdigit() and int(pid) != os.getpid():
+            try:
+                cwd = os.readlink("/proc/%s/cwd" % pid)
+                if cwd == real or cwd.startswith(real + "/"):
+                    found.add(read("/proc/%s/comm" % pid).strip())
+            except OSError:
+                pass
+    return sorted(n for n in found if n)[:8]
+
+
+def pack(data):
+    return base64.urlsafe_b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
+
+
+def unpack(text):
+    try:
+        return json.loads(zlib.decompress(base64.urlsafe_b64decode(text)))
+    except (ValueError, zlib.error):
+        die("the list of parts is damaged")
+
+
+def bundle(finder, project):
+    items = []
+    for i in finder.of(project):
+        if i["hand"]:
+            continue
+        full = os.path.join(HOME, i["file"])
+        item = {k: i.get(k) for k in ("type", "name", "file", "link", "active", "enabled", "section", "entry")}
+        if i["link"] is None:
+            item["content"] = read(full)
+            item["mode"] = os.stat(full).st_mode & 0o777
+        if i["type"] == "job":
+            item["extra"] = {n: read(full + ".d/" + n) for n in entries(i["file"] + ".d")}
+        items.append(item)
+    return {"home": HOME, "root": finder.root, "path": project, "items": items}
+
+
+def fits(item):
+    """Only ever a plain file name in one of the folders looked in."""
+    folder, _, name = str(item.get("file")).rpartition("/")
+    return (folder in (UNITS, PLUGINS) + APPS + BINS and name == item.get("name")
+            and re.match(r"[A-Za-z0-9_][\w.@:-]*\Z", name) is not None
+            and ".." not in str(item.get("link") or "").split("/")
+            and all(re.match(r"[\w.-]+\Z", n) for n in item.get("extra") or {}))
+
+
+def jobs_of(data):
+    # Timers first, so none starts its service again while it is being stopped.
+    return sorted((i for i in data["items"] if i["type"] == "job"), key=lambda i: not i["name"].endswith(".timer"))
+
+
+def stop(data):
+    names = [i["name"] for i in jobs_of(data)]
+    if names:
+        worked, said = run("systemctl", "--user", "stop", *names)
+        if not worked:
+            die("could not stop its jobs: " + said)
+        print("Stopped " + ", ".join(names))
+
+
+def start(data):
+    names = [i["name"] for i in jobs_of(data) if i.get("active")]
+    if names:
+        worked, said = run("systemctl", "--user", "start", *names)
+        print("Started again: " + ", ".join(names) if worked else "Could not start again: " + said)
+
+
+def saved_file(project):
+    return os.path.join(STATE, project + ".json")
+
+
+def remove(data, shelve=False):
+    keep = saved_file(data["path"])
+    os.makedirs(os.path.dirname(keep), exist_ok=True)
+    with open(keep, "w") as f:
+        json.dump(dict(data, shelved=shelve), f)
+    names = [i["name"] for i in jobs_of(data)]
+    if names:
+        run("systemctl", "--user", "disable", "--now", *names)
+    for i in data["items"]:
+        full = os.path.join(HOME, i["file"])
+        if i["type"] == "plugin" and os.path.islink(full):
+            run("omarchy", "plugin", "remove", i["name"], "--yes")
+        if i["link"] is not None:
+            if os.path.islink(full):
+                os.unlink(full)
+        elif os.path.isfile(full) and read(full) == i["content"]:
+            os.unlink(full)
+        for n, text in (i.get("extra") or {}).items():
+            if os.path.isfile(full + ".d/" + n) and read(full + ".d/" + n) == text:
+                os.unlink(full + ".d/" + n)
+        if i.get("extra") and os.path.isdir(full + ".d") and not os.listdir(full + ".d"):
+            os.rmdir(full + ".d")
+        print("Removed " + i["type"] + " " + i["name"] + ("" if not os.path.lexists(full) else " (it changed, so its file stays)"))
+    if names:
+        run("systemctl", "--user", "daemon-reload")
+        run("systemctl", "--user", "reset-failed", *names)
+
+
+def rewritten(text, data, root):
+    """The same text for this machine, where home or the root may differ."""
+    old, new = data["root"] + "/" + data["path"], root + "/" + data["path"]
+    for f in [old] + [p + old[len(data["home"]):] for p in ("%h", "~", "$HOME", "${HOME}")
+                      if old.startswith(data["home"] + "/")]:
+        if new.startswith(HOME + "/") and not f.startswith("/"):
+            to = f[:f.index("/")] + new[len(HOME):]
+        else:
+            to = new
+        text = text.replace(f, to)
+    return text if data["home"] == HOME else text.replace(data["home"] + "/", HOME + "/")
+
+
+def write(full, text, mode=0o644):
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as f:
+        f.write(text)
+
+
+def apply(root, project, data):
+    sets = [data] if data["items"] else []
+    keep = saved_file(project)
+    shelved = None
+    if os.path.isfile(keep):
+        try:
+            with open(keep) as f:
+                shelved = json.load(f)
+        except ValueError:
+            print("By hand: " + keep + " could not be read")
+    if shelved and shelved.get("shelved"):
+        sets.append(shelved)
+    else:
+        shelved = None
+    failed = False
+    done = set()
+    for s in sets:
+        # Jobs last: the commands they run come first.
+        for i in sorted(s["items"], key=lambda i: (i["type"] == "job", i["type"] == "job" and i["name"].endswith(".timer"))):
+            if i["file"] in done:
+                continue
+            done.add(i["file"])
+            what = i["type"] + " " + i["name"]
+            problem = set_up(root, project, s, i) if fits(i) else "it is not a part this program knows"
+            failed = failed or bool(problem)
+            print("By hand: " + what + ": " + problem if problem else "Set up " + what)
+    if shelved and not failed:
+        os.unlink(keep)
+
+
+def set_up(root, project, data, i):
+    """Puts one part in place. Returns what went wrong, if anything."""
+    full = os.path.join(HOME, i["file"])
+    target = os.path.join(root, project, i["link"] or "").rstrip("/") if i["link"] is not None else None
+    if i["type"] == "job" and not shutil.which("systemctl"):
+        return "this machine has no systemd"
+    if i["type"] in ("plugin", "app") and i["type"] == "plugin" and not shutil.which("omarchy"):
+        return "this machine does not run Omarchy"
+    if os.path.lexists(full):
+        same = os.path.islink(full) and target and os.readlink(full) == target
+        if not same and not (target is None and read(full) == rewritten(i["content"], data, root)):
+            return "~/" + i["file"] + " is already there and different"
+    elif target is not None:
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        os.symlink(target, full)
+    else:
+        write(full, rewritten(i["content"], data, root), i.get("mode") or 0o644)
+    for n, text in (i.get("extra") or {}).items():
+        if not os.path.lexists(full + ".d/" + n):
+            write(full + ".d/" + n, rewritten(text, data, root))
+    if target is not None and not os.path.exists(target):
+        return "linked, but " + target + " is not there yet: build the project"
+    if i["type"] == "job":
+        worked, said = run("systemctl", "--user", "daemon-reload")
+        if worked and i.get("enabled"):
+            worked, said = run("systemctl", "--user", "enable", i["name"])
+        if worked and i.get("active"):
+            worked, said = run("systemctl", "--user", "start", i["name"])
+        return "" if worked else said
+    if i["type"] == "plugin" and i.get("entry") is not None:
+        run("omarchy-shell", "shell", "rescanPlugins")
+        place = ["--section", i["section"]] if i.get("section") else []
+        worked, said = run("omarchy", "plugin", "enable", i["name"], *place)
+        for key, value in i["entry"].items():
+            if worked and place and key != "id":
+                worked, said = run("omarchy", "bar", "set", i["name"], key, json.dumps(value), "--json")
+        return "" if worked else said
+    return ""
+
+
+def main(argv):
+    if len(argv) < 2:
+        die("usage: project-parts list <root> | plan|skips|bundle|stop|start|remove|shelve|apply <root> <group>/<project> [bundle]")
+    mode, root = argv[0], argv[1]
+    if root == "~" or root.startswith("~/"):
+        root = HOME + root[1:]
+    root = root.rstrip("/")
+    if not root.startswith("/"):
+        die("not a folder: " + root)
+    if mode == "list":
+        if not os.path.isdir(root):
+            return
+        for i in Finder(root).items:
+            row = [i["project"], i["type"], i["state"], i["name"]]
+            if any(c in "".join(row) for c in "\t\n"):
+                continue
+            if os.path.isdir(os.path.join(root, i["project"])):
+                print("\t".join(["I"] + row + [str(int(i["hand"]))]))
+            else:
+                print("\t".join(["O"] + row))
+        return
+    project = argv[2] if len(argv) > 2 else ""
+    if not PATH.match(project):
+        die("not a <group>/<project> path: " + project)
+    folder = os.path.join(root, project)
+    if mode in ("plan", "skips", "bundle") and not os.path.isdir(folder):
+        die("no such project: " + folder)
+    if mode == "plan":
+        parts = [{k: i[k] for k in ("type", "name", "state", "hand")} for i in Finder(root).of(project)]
+        print(json.dumps({"parts": parts, "busy": busy(folder), "sizeKb": kilobytes([folder]),
+                          "skipKb": kilobytes([os.path.join(folder, s) for s in skips(folder)])}))
+    elif mode == "skips":
+        sys.stdout.write("".join(s + "\0" for s in skips(folder)))
+    elif mode == "bundle":
+        packed = pack(bundle(Finder(root), project))
+        if len(packed) > 100000:
+            die("its parts are too large to pack")
+        print(packed)
+    elif mode in ("stop", "start", "remove", "shelve", "apply") and len(argv) == 4:
+        data = unpack(argv[3])
+        if data.get("path") != project or not all(fits(i) for i in data["items"]):
+            die("that list of parts is not this project's")
+        if mode == "apply":
+            apply(root, project, data)
+        elif mode == "shelve":
+            remove(data, True)
+        else:
+            {"stop": stop, "start": start, "remove": remove}[mode](data)
+    else:
+        die("unknown mode: " + mode)
+
+
+main(sys.argv[1:])

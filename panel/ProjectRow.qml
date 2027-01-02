@@ -6,7 +6,8 @@ import qs.Ui
 import "../Model.js" as Model
 
 // One project: its kind, git state, name, the icons that open what it
-// has, its changes, age and size. Clicking opens it; dragging moves it.
+// has, its changes, age and size. Clicking opens one that is on this machine;
+// one on another machine can only be brought here.
 Rectangle {
   id: row
   // The widget (BarWidget.qml): its state, colours, sizes and strings.
@@ -18,12 +19,13 @@ Rectangle {
   readonly property var project: modelData
   readonly property bool isCursor: ctl.cursor === project.flat
   readonly property color tint: ctl.heatColor(Model.heat(ctl.now, project.activity))
-  readonly property bool movable: (ctl.canDrag || (ctl.canArchive && !ctl.remote)) && Model.movable(project.path)
+  readonly property bool opens: !ctl.remote
+  readonly property bool movable: (ctl.canMove || (ctl.canArchive && !ctl.remote)) && Model.movable(project.path)
 
   width: parent ? parent.width : 0
   height: ctl.sp(Style.spacing.popupRowHeight)
   radius: Style.cornerRadius
-  color: isCursor ? Qt.alpha(ctl.accent, 0.2) : rowMouse.containsMouse ? Style.hoverFill : "transparent"
+  color: isCursor ? Qt.alpha(ctl.accent, 0.2) : rowMouse.containsMouse && opens ? Style.hoverFill : "transparent"
   onIsCursorChanged: if (isCursor) ctl.reveal(row)
 
   RowLayout {
@@ -83,6 +85,7 @@ Rectangle {
       shown: row.project.readme !== ""
       glyph: "\u{F0F5B}"
       tint: ctl.soft
+      tip: ctl.tr.t("tip.readme")
       onEntered: ctl.pointed = row.project
       onActivated: ctl.launch(row.project, "readme")
     }
@@ -92,6 +95,7 @@ Rectangle {
       shown: row.project.page !== ""
       glyph: "\u{F059F}"
       tint: ctl.soft
+      tip: ctl.tr.t("tip.page")
       onEntered: ctl.pointed = row.project
       onActivated: ctl.launch(row.project, "page")
     }
@@ -101,8 +105,19 @@ Rectangle {
       shown: row.project.check !== ""
       glyph: ctl.checkGlyphs[row.project.check] || ""
       tint: ctl.checkColor(row.project.check)
+      tip: ctl.tr.t("tip.check")
       onEntered: ctl.pointed = row.project
       onActivated: ctl.launch(row.project, "check")
+    }
+    // It has jobs, plugins, commands or launchers installed on this machine.
+    IconCell {
+      visible: !ctl.remote && ctl.shown.cols.parts
+      shown: row.project.parts.length > 0
+      glyph: "\u{F0493}"
+      tint: ctl.partsColor(Model.partsState(row.project.parts))
+      tip: ctl.tr.t("tip.parts").arg(row.project.parts.map(ctl.partLabel).join(", "))
+      onEntered: ctl.pointed = row.project
+      onActivated: ctl.showParts(row.project.path, row.project.parts)
     }
     PlainText {
       visible: ctl.shown.cols.dirty
@@ -142,13 +157,23 @@ Rectangle {
       horizontalAlignment: Text.AlignRight
       Layout.preferredWidth: ctl.sp(52)
     }
+    // To another machine, or from the one shown to this one.
+    IconCell {
+      visible: ctl.canMove
+      shown: Model.movable(row.project.path)
+      glyph: ctl.remote ? "\u{F054D}" : "\u{F0252}"
+      tint: ctl.remote ? ctl.accent : ctl.soft
+      tip: ctl.remote ? ctl.tr.t("tip.bring").arg(ctl.machine) : ctl.tr.t("tip.move")
+      onEntered: ctl.pointed = row.project
+      onActivated: ctl.askMove(row.project.path, ctl.machine, ctl.remote ? "" : null)
+    }
   }
 
   MouseArea {
     id: rowMouse
     anchors.fill: parent
     hoverEnabled: true
-    cursorShape: Qt.PointingHandCursor
+    cursorShape: row.opens ? Qt.PointingHandCursor : Qt.ArrowCursor
     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
     // Dragging a row onto a machine button moves the project there.
     property real pressX: 0
